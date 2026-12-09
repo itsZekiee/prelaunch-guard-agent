@@ -1,0 +1,104 @@
+# Pre-Launch Web Checker — Drop-In GitHub Action
+# developed by buildwithzeke & zypher studio - developer group
+#
+# Copy this file to `.github/workflows/pre-launch-audit.yml` in your web repository.
+
+name: Pre-Launch Web Checker Audit
+
+on:
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  prelaunch-audit:
+    name: 20-Point Pre-Launch Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run Pre-Launch Web Checker (JSON + HTML Report)
+        id: audit
+        continue-on-error: true
+        run: |
+          npx --yes pre-launch-web-checker --dir . --json > prelaunch-report.json
+          EXIT_CODE=$?
+          npx --yes pre-launch-web-checker --dir . --report html --out prelaunch-report.html || true
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Upload HTML Audit Report Artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pre-launch-audit-report
+          path: |
+            prelaunch-report.html
+            prelaunch-report.json
+          retention-days: 14
+
+      - name: Post / Update PR Summary Comment
+        uses: actions/github-script@v7
+        if: always()
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- pre-launch-web-checker-pr-comment -->';
+            const report = JSON.parse(fs.readFileSync('prelaunch-report.json', 'utf8'));
+
+            const failedRows = report.checks
+              .filter((c) => c.status === 'FAIL')
+              .map((c) => `| #${String(c.id).padStart(2, '0')} | **${c.title}** | FAIL | ${c.affectsDesign ? 'Yes' : 'No'} | ${c.summary} |`)
+              .join('\n');
+
+            const body = [
+              marker,
+              '> `developed by buildwithzeke & zypher studio - developer group`',
+              '',
+              `## Pre-Launch Audit Summary — Score: **${report.score}/100**`,
+              '',
+              `- **Passed:** ${report.summary.passed} | **Failed:** ${report.summary.failed} | **Warnings:** ${report.summary.warnings} | **Skipped:** ${report.summary.skipped || 0}`,
+              `- **Frameworks:** ${report.frameworks.join(', ')}`,
+              '',
+              failedRows
+                ? `### Failed Checks\n| # | Check | Status | Design Approval? | Summary |\n|---|-------|--------|------------------|---------|\n${failedRows}`
+                : 'All checked pre-launch items passed with zero hard failures!',
+              '',
+              '_Download the full interactive `prelaunch-report.html` from the workflow artifacts._',
+            ].join('\n');
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: Enforce Exit Code
+        if: steps.audit.outputs.exit_code != '0'
+        run: exit 1

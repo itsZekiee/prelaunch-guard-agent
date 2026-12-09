@@ -1,0 +1,134 @@
+{
+  "name": "Pre-Launch Web Checker — Alert Router (developed by buildwithzeke & zypher studio - developer group)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pre-launch-audit",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "1",
+      "name": "Webhook Trigger (CLI JSON Input)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "2",
+      "name": "Daily Schedule Trigger (Optional)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 500]
+    },
+    {
+      "parameters": {
+        "jsCode": "const report = $input.first().json.body || $input.first().json;\nconst failed = (report.checks || []).filter(c => c.status === 'FAIL');\nconst lines = failed.map(c => `- [#${String(c.id).padStart(2,'0')}] ${c.title}${c.affectsDesign ? ' [DESIGN]' : ''}: ${c.summary}`);\n\nreturn [{\n  json: {\n    attribution: report.attribution || 'developed by buildwithzeke & zypher studio - developer group',\n    score: report.score ?? 0,\n    failedCount: failed.length,\n    targetDir: report.targetDir || 'unknown',\n    targetUrl: report.targetUrl || 'N/A',\n    alertMessage: [\n      'developed by buildwithzeke & zypher studio - developer group',\n      `Pre-Launch Audit Alert — Score: ${report.score ?? 0}/100 (${failed.length} failed)`,\n      `Target: ${report.targetUrl || report.targetDir || 'N/A'}`,\n      '',\n      ...lines\n    ].join('\\n')\n  }\n}];"
+      },
+      "id": "3",
+      "name": "Parse CLI JSON & Format Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.failedCount }}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "4",
+      "name": "Has Failed Checks?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.DISCORD_OR_SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: $json.alertMessage, text: $json.alertMessage }) }}",
+        "options": {}
+      },
+      "id": "5",
+      "name": "Notify Discord / Slack Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [980, 220]
+    },
+    {
+      "parameters": {
+        "fromEmail": "alerts@example.com",
+        "toEmail": "team@example.com",
+        "subject": "=[Pre-Launch Audit] {{ $json.failedCount }} Failed Checks (Score: {{ $json.score }}/100)",
+        "text": "={{ $json.alertMessage }}"
+      },
+      "id": "6",
+      "name": "Send Email Alert (Optional)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [980, 400]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger (CLI JSON Input)": {
+      "main": [
+        [
+          {
+            "node": "Parse CLI JSON & Format Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse CLI JSON & Format Alert": {
+      "main": [
+        [
+          {
+            "node": "Has Failed Checks?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Failed Checks?": {
+      "main": [
+        [
+          {
+            "node": "Notify Discord / Slack Webhook",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Email Alert (Optional)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
