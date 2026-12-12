@@ -31,9 +31,9 @@ jobs:
         id: audit
         continue-on-error: true
         run: |
-          npx --yes pre-launch-web-checker --dir . --json > prelaunch-report.json
+          npx --yes prelaunch-guard audit --dir . --json > prelaunch-report.json
           EXIT_CODE=$?
-          npx --yes pre-launch-web-checker --dir . --report html --out prelaunch-report.html || true
+          npx --yes prelaunch-guard audit --dir . --report html --out prelaunch-report.html || true
           echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
 
       - name: Upload HTML Audit Report Artifact

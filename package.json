@@ -1,11 +1,21 @@
 {
-  "name": "pre-launch-web-checker",
-  "version": "2.0.0",
-  "description": "Autonomous 20-point pre-launch diagnostic CLI (v2.0 with multi-page crawl, security headers, safe --fix, HTML reports, baseline diffing) and AI Agent Skill. developed by buildwithzeke & zypher studio - developer group",
+  "name": "prelaunch-guard",
+  "version": "3.0.0",
+  "description": "Autonomous 30-point pre-launch diagnostic CLI (Core 20 + Core Web Vitals CLS/INP/TTFB, compression/caching, canonical/noindex guard, cookie flags, mixed content/exposure, TLS/redirects), interactive CMD agent (`prelaunch-guard`), and one-command AI Agent Skill installer. developed by buildwithzeke & zypher studio - developer group",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
-    "pre-launch-web-checker": "./bin/cli.js"
+    "prelaunch-guard": "./bin/prelaunch-guard.js",
+    "pre-launch-web-checker": "./bin/cli.js",
+    "plwc": "./bin/cli.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/itsZekiee/Pre-Launch-Web-Checker-CLI-and-Agent-Skill.git"
+  },
+  "homepage": "https://github.com/itsZekiee/Pre-Launch-Web-Checker-CLI-and-Agent-Skill#readme",
+  "bugs": {
+    "url": "https://github.com/itsZekiee/Pre-Launch-Web-Checker-CLI-and-Agent-Skill/issues"
   },
   "files": [
     "bin/",
@@ -19,10 +29,14 @@
     "build": "tsc",
     "clean": "node -e \"const fs=require('fs');fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('dist-tests',{recursive:true,force:true})\"",
     "test": "npm run build && tsc -p tsconfig.test.json && node --test \"dist-tests/tests/*.test.js\"",
-    "start": "node ./bin/cli.js",
+    "start": "node ./bin/prelaunch-guard.js",
+    "prepare": "npm run build",
+    "install:global": "npm run build && npm link",
+    "uninstall:global": "npm unlink -g prelaunch-guard",
     "prepublishOnly": "npm run clean && npm run build"
   },
   "keywords": [
+    "prelaunch-guard",
     "pre-launch",
     "web-audit",
     "checklist",
@@ -31,8 +45,12 @@
     "wcag",
     "seo",
     "security",
+    "core-web-vitals",
+    "tls",
+    "ssl",
     "playwright",
-    "ai-agent-skill"
+    "ai-agent-skill",
+    "cli-agent"
   ],
   "author": "buildwithzeke & zypher studio - developer group",
   "license": "MIT",

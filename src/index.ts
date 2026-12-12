@@ -1,10 +1,17 @@
 import fs from 'fs';
 import path from 'path';
+import { runAgentCommand } from './agent';
 import { ATTRIBUTION_TEXT, printBanner } from './banner';
 import { loadAndDiffBaseline } from './baseline';
+import { checkCookieSecurityStatic } from './checks/cookieSecurity';
 import { checkProductionHygiene } from './checks/hygiene';
+import { checkCanonicalAndIndexabilityStatic } from './checks/indexability';
 import { checkCookieBanner, checkPrivacyPolicy, checkTermsPage } from './checks/legal';
 import { checkCompressImages, checkImageAltTextStatic } from './checks/media';
+import {
+  buildMixedContentAndExposureResult,
+  scanMixedContentAndExposureStatic,
+} from './checks/mixedContentAndExposure';
 import { runRuntimeChecks } from './checks/runtime';
 import { checkApiKeysOffFrontend, checkForceHttpsStatic } from './checks/security';
 import {
@@ -22,14 +29,15 @@ import {
 } from './checks/uxAndForms';
 import { applyIgnoreChecks, loadConfig } from './config';
 import { applySafeFixes } from './fixer';
+import { installAgentSkill, isValidAgentTarget } from './installer';
 import { formatHtmlReport } from './reporters/html';
 import { formatJsonReport } from './reporters/json';
 import { formatTerminalReport } from './reporters/terminal';
 import { AuditReport, CheckResult, CheckSeverity, CLIOptions, FixResult } from './types';
 import { createProjectContext } from './utils';
 
-export const TOOL_NAME = 'pre-launch-web-checker';
-export const TOOL_VERSION = '2.0.0';
+export const TOOL_NAME = 'prelaunch-guard';
+export const TOOL_VERSION = '3.0.0';
 
 const DEFAULT_SEVERITY_BY_ID: Record<number, CheckSeverity> = {
   1: 'blocker', // Privacy policy
@@ -56,6 +64,12 @@ const DEFAULT_SEVERITY_BY_ID: Record<number, CheckSeverity> = {
   22: 'blocker',// Runtime console & network errors
   23: 'high',   // Security headers
   24: 'polish', // Production hygiene
+  25: 'high',   // Core Web Vitals (CLS, INP & TTFB)
+  26: 'high',   // Asset compression & caching headers
+  27: 'blocker',// Canonical URLs & accidental noindex guard
+  28: 'high',   // Cookie security flags
+  29: 'blocker',// Mixed content & exposed sensitive files
+  30: 'high',   // TLS/SSL & domain redirect sanity
 };
 
 const SEVERITY_WEIGHT: Record<CheckSeverity, number> = {
@@ -117,6 +131,9 @@ function runStaticChecks(
     check19: checkAnalytics(ctx),
     check20: checkClearCtaPerPage(ctx),
     check24: checkProductionHygiene(ctx, { runNpmAudit }),
+    check27: checkCanonicalAndIndexabilityStatic(ctx),
+    check28: checkCookieSecurityStatic(ctx),
+    check29StaticFindings: scanMixedContentAndExposureStatic(ctx),
   };
 }
 
@@ -129,7 +146,27 @@ export async function runAudit(options: CLIOptions): Promise<AuditReport> {
 
   // Safe --fix non-design scaffolding (re-scan project afterward so report reflects fixes)
   if (options.fix) {
-    const preFixChecks = Object.values(statics);
+    const preFixChecks: CheckResult[] = [
+      statics.check1,
+      statics.check2,
+      statics.check3,
+      statics.check4,
+      statics.check5,
+      statics.check6,
+      statics.check7,
+      statics.check8,
+      statics.check9,
+      statics.check10,
+      statics.check11,
+      statics.check15,
+      statics.check17,
+      statics.check18,
+      statics.check19,
+      statics.check20,
+      statics.check24,
+      statics.check27,
+      statics.check28,
+    ];
     fixResult = applySafeFixes(ctx, preFixChecks);
     if (fixResult.applied.length > 0) {
       ctx = createProjectContext(options.dir, config.ignorePaths);
@@ -137,13 +174,17 @@ export async function runAudit(options: CLIOptions): Promise<AuditReport> {
     }
   }
 
-  let { check4, check10 } = statics;
+  let { check4, check10, check27, check28 } = statics;
 
   const effectiveMaxCrawl = options.maxCrawlPages ?? config.maxCrawlPages;
   const runtime = await runRuntimeChecks(ctx, {
     targetUrl: options.url,
     timeoutMs: options.timeoutMs,
     lcpThresholdMs: config.lcpThresholdMs,
+    clsThreshold: config.clsThreshold,
+    inpThresholdMs: config.inpThresholdMs,
+    ttfbThresholdMs: config.ttfbThresholdMs,
+    tlsMinDaysRemaining: config.tlsMinDaysRemaining,
     crawl: Boolean(options.crawl),
     maxCrawlPages: effectiveMaxCrawl,
     captureScreenshots: options.reportFormat === 'html',
@@ -170,6 +211,61 @@ export async function runAudit(options: CLIOptions): Promise<AuditReport> {
     };
   }
 
+  // Merge #27 Canonical & Indexability (static + live)
+  if (runtime.probedLive && runtime.liveIndexabilityFindings !== undefined) {
+    const staticHardBlockers = check27.findings.filter(
+      (f) => !f.message.startsWith('No <link rel="canonical"> tag')
+    );
+    const mergedIndexability = [...staticHardBlockers, ...runtime.liveIndexabilityFindings];
+    if (mergedIndexability.length > 0) {
+      check27 = {
+        ...check27,
+        status: 'FAIL',
+        mode: 'hybrid',
+        summary: `Found ${mergedIndexability.length} canonical or indexability issue(s) across static and live checks.`,
+        findings: mergedIndexability,
+      };
+    } else {
+      check27 = {
+        ...check27,
+        status: 'PASS',
+        mode: 'hybrid',
+        summary: 'Verified live canonical URL, robots headers, and static source with zero accidental noindex blockers.',
+        findings: [],
+      };
+    }
+  }
+
+  // Merge #28 Cookie Security Flags (static + live)
+  if (runtime.cookieSecurity) {
+    const staticCookieFails = check28.status === 'FAIL' ? check28.findings : [];
+    const liveCookieFails =
+      runtime.cookieSecurity.status === 'FAIL' ? runtime.cookieSecurity.findings : [];
+    const mergedCookies = [...staticCookieFails, ...liveCookieFails];
+    if (mergedCookies.length > 0) {
+      check28 = {
+        ...runtime.cookieSecurity,
+        status: 'FAIL',
+        mode: 'hybrid',
+        summary: `Found ${mergedCookies.length} cookie security issue(s) across static code and live Set-Cookie headers.`,
+        findings: mergedCookies,
+      };
+    } else {
+      check28 = {
+        ...runtime.cookieSecurity,
+        mode: 'hybrid',
+      };
+    }
+  }
+
+  // Build #29 Mixed Content & Exposed Sensitive Files (static + live)
+  const check29 = buildMixedContentAndExposureResult({
+    staticFindings: statics.check29StaticFindings,
+    liveMixedFindings: runtime.liveMixedContentFindings,
+    liveExposureFindings: runtime.liveExposureFindings,
+    probedLive: runtime.probedLive,
+  });
+
   const rawChecks: CheckResult[] = [
     statics.check1,
     statics.check2,
@@ -195,6 +291,12 @@ export async function runAudit(options: CLIOptions): Promise<AuditReport> {
     runtime.runtimeErrors,
     runtime.securityHeaders,
     statics.check24,
+    runtime.coreWebVitals,
+    runtime.compressionCaching,
+    check27,
+    check28,
+    check29,
+    runtime.tlsAndRedirects,
   ].sort((a, b) => a.id - b.id);
 
   const checks = applyIgnoreChecks(attachDefaultSeverity(rawChecks), config.ignoreChecks);
@@ -245,8 +347,12 @@ export interface ParsedCLI {
   showVersion: boolean;
 }
 
-export function parseArgs(argv: string[]): ParsedCLI {
+export function parseArgs(
+  argv: string[],
+  defaultCommand: CLIOptions['command'] = 'audit'
+): ParsedCLI {
   const options: CLIOptions = {
+    command: defaultCommand,
     dir: process.cwd(),
     url: undefined,
     json: false,
@@ -258,16 +364,58 @@ export function parseArgs(argv: string[]): ParsedCLI {
     reportFormat: 'terminal',
     outPath: undefined,
     baselinePath: undefined,
+    installAgent: undefined,
+    installGlobal: false,
+    promptOnly: false,
+    handoffAgent: undefined,
   };
   let showHelp = false;
   let showVersion = false;
+  let explicitCommand = false;
+  let explicitReport = false;
 
-  for (let i = 0; i < argv.length; i++) {
+  let startIndex = 0;
+  if (argv[0] === 'audit' || argv[0] === 'install-skill' || argv[0] === 'agent') {
+    options.command = argv[0];
+    explicitCommand = true;
+    startIndex = 1;
+  }
+
+  for (let i = startIndex; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') {
       showHelp = true;
     } else if (arg === '--version' || arg === '-v') {
       showVersion = true;
+    } else if (arg === '--install-skill') {
+      options.command = 'install-skill';
+      explicitCommand = true;
+    } else if (arg === '--global' || arg === '-g') {
+      options.installGlobal = true;
+    } else if (arg === '--agent') {
+      const next = argv[++i];
+      if (!next || !isValidAgentTarget(next.toLowerCase())) {
+        throw new Error(
+          'Invalid --agent value: expected all, antigravity, claude, cursor, gemini, codex, copilot, or windsurf'
+        );
+      }
+      options.installAgent = next.toLowerCase() as CLIOptions['installAgent'];
+    } else if (arg.startsWith('--agent=')) {
+      const next = arg.slice('--agent='.length).toLowerCase();
+      if (!isValidAgentTarget(next)) {
+        throw new Error(
+          'Invalid --agent value: expected all, antigravity, claude, cursor, gemini, codex, copilot, or windsurf'
+        );
+      }
+      options.installAgent = next;
+    } else if (arg === '--prompt') {
+      options.promptOnly = true;
+    } else if (arg === '--handoff') {
+      const next = argv[++i];
+      if (!next) throw new Error('Missing value for --handoff (e.g., claude, gemini, codex, agy)');
+      options.handoffAgent = next;
+    } else if (arg.startsWith('--handoff=')) {
+      options.handoffAgent = arg.slice('--handoff='.length);
     } else if (arg === '--json') {
       options.json = true;
       options.reportFormat = 'json';
@@ -309,6 +457,7 @@ export function parseArgs(argv: string[]): ParsedCLI {
         throw new Error('Invalid --report format: expected terminal, json, or html');
       }
       options.reportFormat = next;
+      explicitReport = true;
       if (next === 'json') options.json = true;
     } else if (arg.startsWith('--report=')) {
       const next = arg.slice('--report='.length);
@@ -316,6 +465,7 @@ export function parseArgs(argv: string[]): ParsedCLI {
         throw new Error('Invalid --report format: expected terminal, json, or html');
       }
       options.reportFormat = next;
+      explicitReport = true;
       if (next === 'json') options.json = true;
     } else if (arg === '--out' || arg === '-o') {
       const next = argv[++i];
@@ -340,6 +490,24 @@ export function parseArgs(argv: string[]): ParsedCLI {
     }
   }
 
+  if (!explicitCommand) {
+    if (
+      defaultCommand === 'agent' &&
+      (options.json ||
+        explicitReport ||
+        Boolean(options.outPath) ||
+        Boolean(options.baselinePath) ||
+        options.fix)
+    ) {
+      options.command = 'audit';
+    } else if (
+      defaultCommand === 'audit' &&
+      (options.promptOnly || Boolean(options.handoffAgent))
+    ) {
+      options.command = 'agent';
+    }
+  }
+
   return { options, showHelp, showVersion };
 }
 
@@ -347,11 +515,18 @@ function printHelp(): void {
   process.stdout.write(
     [
       'Usage:',
-      '  pre-launch-web-checker [options]',
+      '  prelaunch-guard [command] [options]        (defaults to interactive CMD agent)',
+      '  pre-launch-web-checker [command] [options] (alias; defaults to one-shot audit)',
+      '  plwc [command] [options]                   (short alias; defaults to one-shot audit)',
       '',
-      'Options:',
+      'Commands:',
+      '  agent                    Launch interactive CMD remediation agent (default for prelaunch-guard)',
+      '  audit                    Run the one-shot 30-point pre-launch audit (Core 20 + 10 Extended Checks)',
+      '  install-skill            Install the bundled AI Agent Skill (SKILL.md) for Claude, Cursor, Gemini, Antigravity, etc.',
+      '',
+      'Audit Options:',
       '  --dir, -d <path>         Target web project directory (default: current directory)',
-      '  --url, -u <url>          Live URL for Playwright runtime audit (e.g., http://localhost:3000)',
+      '  --url, -u <url>          Live URL for Playwright & HTTP runtime audits (e.g., http://localhost:3000)',
       '  --crawl [maxPages]       Crawl sitemap.xml / same-origin links (default: 10 pages)',
       '  --config, -c <path>      Path to .prelaunchrc.json config file',
       '  --fix                    Safely scaffold missing non-design boilerplate (robots.txt, sitemap.xml, viewport, .gitignore)',
@@ -359,24 +534,36 @@ function printHelp(): void {
       '  --out, -o <path>         Output file path for --report html (default: prelaunch-report.html)',
       '  --baseline <path>        Compare against previous JSON report; fail CI only on new regressions',
       '  --json                   Shortcut for --report json (machine-readable JSON to stdout)',
-      '  --timeout <ms>           Page load timeout for Playwright audit (default: 15000)',
+      '  --timeout <ms>           Page load timeout for runtime audit (default: 15000)',
+      '',
+      'Agent & Skill Options:',
+      '  --agent <target>         Target agent for install-skill: all | antigravity | claude | cursor | gemini | codex | copilot | windsurf',
+      '  --global, -g             Install skill globally in your user home directory instead of project-local',
+      '  --prompt                 (agent) Output a copy-paste AI remediation prompt for your coding agent',
+      '  --handoff <cli>          (agent) Launch a local CLI agent directly (claude | gemini | codex | agy)',
+      '',
+      'General:',
       '  --version, -v            Show CLI version',
-      '  --help, -h               Show this help message',
+      '  --help, -h               Show help message',
       '',
       'Examples:',
-      '  npx pre-launch-web-checker --dir ./my-app',
-      '  npx pre-launch-web-checker --dir ./my-app --url http://localhost:3000 --crawl 10',
-      '  npx pre-launch-web-checker --dir ./my-app --fix --report html --out report.html',
-      '  npx pre-launch-web-checker --dir ./my-app --baseline ./baseline.json --json',
+      '  prelaunch-guard',
+      '  prelaunch-guard --dir ./my-app --url http://localhost:3000 --crawl 10',
+      '  prelaunch-guard --handoff claude',
+      '  prelaunch-guard audit --dir ./my-app --report html --out prelaunch-report.html',
+      '  prelaunch-guard install-skill --agent all --global',
       '',
     ].join('\n')
   );
 }
 
-export async function runCli(argv: string[]): Promise<number> {
+export async function runCli(
+  argv: string[],
+  defaultCommand: CLIOptions['command'] = 'audit'
+): Promise<number> {
   let parsed: ParsedCLI;
   try {
-    parsed = parseArgs(argv);
+    parsed = parseArgs(argv, defaultCommand);
   } catch (err) {
     printBanner(process.stderr);
     const msg = err instanceof Error ? err.message : String(err);
@@ -385,7 +572,7 @@ export async function runCli(argv: string[]): Promise<number> {
   }
 
   // Mandatory attribution banner on every execution
-  if (parsed.options.json) {
+  if (parsed.options.json || parsed.options.promptOnly) {
     printBanner(process.stderr);
   } else {
     printBanner(process.stdout);
@@ -402,6 +589,35 @@ export async function runCli(argv: string[]): Promise<number> {
   }
 
   try {
+    if (parsed.options.command === 'install-skill') {
+      const result = installAgentSkill({
+        targetDir: parsed.options.dir,
+        agent: parsed.options.installAgent,
+        global: parsed.options.installGlobal,
+      });
+      if (parsed.options.json) {
+        process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      } else {
+        process.stdout.write(
+          `\nInstalled Pre-Launch Web Checker AI Agent Skill (${result.scope} scope):\n`
+        );
+        for (const entry of result.installed) {
+          process.stdout.write(
+            `  ✓ [${entry.agent}] ${entry.destination} (${entry.filesCopied.length} file(s))\n`
+          );
+        }
+        process.stdout.write(
+          '\nYou can now prompt your coding agent: "Run the pre-launch-web-checker skill on this project."\n' +
+            'Or launch the built-in CMD agent anytime with: prelaunch-guard --dir .\n'
+        );
+      }
+      return 0;
+    }
+
+    if (parsed.options.command === 'agent') {
+      return await runAgentCommand(parsed.options, runAudit);
+    }
+
     const report = await runAudit(parsed.options);
 
     if (parsed.options.reportFormat === 'html') {
@@ -434,11 +650,19 @@ export * from './banner';
 export * from './config';
 export * from './baseline';
 export * from './fixer';
+export * from './installer';
+export * from './agent';
 export * from './checks/contrast';
 export * from './checks/security';
 export * from './checks/securityHeaders';
 export * from './checks/hygiene';
 export * from './checks/crawler';
+export * from './checks/webVitals';
+export * from './checks/compressionCaching';
+export * from './checks/indexability';
+export * from './checks/cookieSecurity';
+export * from './checks/mixedContentAndExposure';
+export * from './checks/tlsAndRedirects';
 export * from './reporters/html';
 export * from './reporters/json';
 export * from './reporters/terminal';

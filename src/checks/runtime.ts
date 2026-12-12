@@ -1,14 +1,27 @@
 import { CapturedScreenshot, CheckResult, Finding, ProjectContext } from '../types';
 import { getLineNumber, getMarkupFiles, getSourceFiles } from '../utils';
 import {
+  checkCompressionAndCachingFallback,
+  evaluateCompressionAndCaching,
+  ObservedAssetResponse,
+} from './compressionCaching';
+import {
   compositeOver,
   evaluateWCAGAA,
   formatRgb,
   parseColor,
   RGBA,
 } from './contrast';
+import { evaluateCookieSecurity, fetchSetCookieHeaders } from './cookieSecurity';
 import { discoverCrawlUrls } from './crawler';
+import { checkLiveIndexabilityFallback, evaluateLiveIndexability } from './indexability';
+import {
+  evaluateMixedContentUrls,
+  probeExposedSensitiveFiles,
+} from './mixedContentAndExposure';
 import { checkSecurityHeaders } from './securityHeaders';
+import { checkTlsAndRedirects } from './tlsAndRedirects';
+import { checkCoreWebVitalsFallback, evaluateCoreWebVitals } from './webVitals';
 
 // Minimal Playwright structural types so TypeScript compiles without requiring playwright installed
 interface PlaywrightConsoleMessage {
@@ -20,6 +33,7 @@ interface PlaywrightResponse {
   status(): number;
   url(): string;
   headers(): Record<string, string>;
+  headersArray?(): Promise<Array<{ name: string; value: string }>>;
   request?(): { resourceType(): string };
 }
 
@@ -29,6 +43,7 @@ interface PlaywrightPage {
   goto(url: string, options?: { waitUntil?: string; timeout?: number }): Promise<PlaywrightResponse | null>;
   waitForTimeout(ms: number): Promise<void>;
   evaluate<T>(fn: () => T | Promise<T>): Promise<T>;
+  keyboard?: { press(key: string): Promise<void> };
   screenshot?(options?: { type?: 'png' | 'jpeg'; quality?: number; fullPage?: boolean }): Promise<Buffer>;
   on?(event: 'pageerror', listener: (err: Error) => void): void;
   on?(event: 'console', listener: (msg: PlaywrightConsoleMessage) => void): void;
@@ -51,6 +66,10 @@ export interface RuntimeAuditOptions {
   targetUrl?: string;
   timeoutMs?: number;
   lcpThresholdMs?: number;
+  clsThreshold?: number;
+  inpThresholdMs?: number;
+  ttfbThresholdMs?: number;
+  tlsMinDaysRemaining?: number;
   crawl?: boolean;
   maxCrawlPages?: number;
   captureScreenshots?: boolean;
@@ -65,8 +84,16 @@ export interface RuntimeAuditOutput {
   multiPageCrawl: CheckResult;        // #21
   runtimeErrors: CheckResult;         // #22
   securityHeaders: CheckResult;       // #23
+  coreWebVitals: CheckResult;         // #25
+  compressionCaching: CheckResult;    // #26
+  cookieSecurity?: CheckResult;       // #28 live override
+  tlsAndRedirects: CheckResult;       // #30
   liveHttpsOverride?: CheckResult;    // #4 enhancement
   liveImgAltFindings?: Finding[];     // #10 enhancement
+  liveIndexabilityFindings?: Finding[]; // #27 enhancement
+  liveMixedContentFindings?: Finding[]; // #29 enhancement
+  liveExposureFindings?: Finding[];     // #29 enhancement
+  probedLive: boolean;
   crawledUrls: string[];
   screenshots: CapturedScreenshot[];
 }
@@ -406,6 +433,10 @@ export async function runRuntimeChecks(
     targetUrl,
     timeoutMs = 15000,
     lcpThresholdMs = 2500,
+    clsThreshold = 0.1,
+    inpThresholdMs = 200,
+    ttfbThresholdMs = 800,
+    tlsMinDaysRemaining = 14,
     crawl = false,
     maxCrawlPages = 10,
     captureScreenshots = false,
@@ -418,12 +449,48 @@ export async function runRuntimeChecks(
     reason: string,
     playwrightAvailable: boolean
   ): Promise<RuntimeAuditOutput> => {
-    const securityHeaders = await checkSecurityHeaders(targetUrl, undefined, Math.min(timeoutMs, 8000));
+    const httpTimeout = Math.min(timeoutMs, 8000);
+    const [
+      securityHeaders,
+      coreWebVitals,
+      compressionCaching,
+      tlsAndRedirects,
+      liveIndexabilityFindings,
+      liveExposureFindings,
+      setCookies,
+    ] = await Promise.all([
+      checkSecurityHeaders(targetUrl, undefined, httpTimeout),
+      checkCoreWebVitalsFallback(
+        targetUrl,
+        { clsThreshold, inpThresholdMs, ttfbThresholdMs },
+        httpTimeout
+      ),
+      checkCompressionAndCachingFallback(targetUrl, httpTimeout),
+      checkTlsAndRedirects(targetUrl, {
+        minDaysRemaining: tlsMinDaysRemaining,
+        timeoutMs: httpTimeout,
+      }),
+      targetUrl ? checkLiveIndexabilityFallback(targetUrl, httpTimeout) : Promise.resolve(undefined),
+      targetUrl ? probeExposedSensitiveFiles(targetUrl, httpTimeout) : Promise.resolve(undefined),
+      targetUrl ? fetchSetCookieHeaders(targetUrl, httpTimeout) : Promise.resolve(null),
+    ]);
+
+    const cookieSecurity =
+      targetUrl && setCookies !== null
+        ? evaluateCookieSecurity({ url: targetUrl, setCookieHeaders: setCookies })
+        : undefined;
 
     return {
       playwrightAvailable,
+      probedLive: Boolean(targetUrl),
       crawledUrls: [],
       screenshots: [],
+      coreWebVitals,
+      compressionCaching,
+      cookieSecurity,
+      tlsAndRedirects,
+      liveIndexabilityFindings,
+      liveExposureFindings,
       loadSpeed: {
         id: 12,
         key: 'load-speed-lcp',
@@ -572,6 +639,8 @@ export async function runRuntimeChecks(
 
     const runtimeErrorFindings: Finding[] = [];
     const screenshots: CapturedScreenshot[] = [];
+    const observedAssets: ObservedAssetResponse[] = [];
+    const observedResourceUrls: string[] = [];
 
     // Attach runtime listeners for homepage
     const attachListeners = (p: PlaywrightPage, currentUrlRef: { value: string }) => {
@@ -593,11 +662,20 @@ export async function runRuntimeChecks(
           }
         });
         p.on('response', (res: PlaywrightResponse) => {
+          const resType = res.request ? res.request().resourceType() : 'resource';
+          const resUrl = res.url();
+          observedResourceUrls.push(resUrl);
+          if (res.status() >= 200 && res.status() < 400 && resType !== 'document' && observedAssets.length < 80) {
+            observedAssets.push({
+              url: resUrl,
+              resourceType: resType,
+              headers: res.headers(),
+            });
+          }
           if (res.status() >= 400) {
-            const resType = res.request ? res.request().resourceType() : 'resource';
             runtimeErrorFindings.push({
               url: currentUrlRef.value,
-              message: `Failed ${resType} request (${res.status()}): ${res.url()}`,
+              message: `Failed ${resType} request (${res.status()}): ${resUrl}`,
               suggestion: 'Ensure all scripts, stylesheets, images, fonts, and API endpoints return HTTP < 400.',
             });
           }
@@ -608,21 +686,57 @@ export async function runRuntimeChecks(
     const activeUrlRef = { value: targetUrl };
     attachListeners(page, activeUrlRef);
 
-    // Inject LCP observer before navigation
+    // Inject Core Web Vitals observers (LCP, CLS, INP) before navigation
     await page.addInitScript(() => {
-      const w = window as unknown as { __plwcLcp?: number };
+      const w = window as unknown as {
+        __plwcLcp?: number;
+        __plwcCls?: number;
+        __plwcInp?: number;
+      };
       w.__plwcLcp = 0;
+      w.__plwcCls = 0;
+      w.__plwcInp = 0;
       try {
-        const observer = new PerformanceObserver((entryList) => {
+        const lcpObserver = new PerformanceObserver((entryList) => {
           const entries = entryList.getEntries();
           const last = entries[entries.length - 1];
           if (last) {
             w.__plwcLcp = last.startTime;
           }
         });
-        observer.observe({ type: 'largest-contentful-paint', buffered: true });
+        lcpObserver.observe({ type: 'largest-contentful-paint', buffered: true });
       } catch {
-        // PerformanceObserver not supported
+        // PerformanceObserver LCP not supported
+      }
+      try {
+        const clsObserver = new PerformanceObserver((entryList) => {
+          for (const entry of entryList.getEntries()) {
+            const shift = entry as PerformanceEntry & { value?: number; hadRecentInput?: boolean };
+            if (!shift.hadRecentInput && typeof shift.value === 'number') {
+              w.__plwcCls = (w.__plwcCls || 0) + shift.value;
+            }
+          }
+        });
+        clsObserver.observe({ type: 'layout-shift', buffered: true });
+      } catch {
+        // PerformanceObserver CLS not supported
+      }
+      try {
+        const inpObserver = new PerformanceObserver((entryList) => {
+          for (const entry of entryList.getEntries()) {
+            const dur = entry.duration;
+            if (typeof dur === 'number' && dur > (w.__plwcInp || 0)) {
+              w.__plwcInp = dur;
+            }
+          }
+        });
+        inpObserver.observe({
+          type: 'event',
+          buffered: true,
+          durationThreshold: 16,
+        } as PerformanceObserverInit);
+      } catch {
+        // PerformanceObserver event timing not supported
       }
     });
 
@@ -631,6 +745,12 @@ export async function runRuntimeChecks(
       timeout: timeoutMs,
     });
     await page.waitForTimeout(500);
+
+    // Trigger a harmless trusted keyboard interaction so INP event timing can be observed without navigating
+    if (page.keyboard) {
+      await page.keyboard.press('Shift').catch(() => {});
+      await page.waitForTimeout(120);
+    }
 
     // #4 Live HTTPS & HSTS + #23 Security Headers
     let liveHttpsOverride: CheckResult | undefined;
@@ -698,13 +818,105 @@ export async function runRuntimeChecks(
       }
     }
 
-    // #12 Measure LCP
-    const lcpMs = await page.evaluate(() => {
-      const w = window as unknown as { __plwcLcp?: number };
-      if (w.__plwcLcp && w.__plwcLcp > 0) return Math.round(w.__plwcLcp);
-      const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
-      return nav ? Math.round(nav.domContentLoadedEventEnd) : 0;
+    // #12 Measure LCP + #25 Full Core Web Vitals (CLS, INP, TTFB)
+    const vitals = await page.evaluate(() => {
+      const w = window as unknown as {
+        __plwcLcp?: number;
+        __plwcCls?: number;
+        __plwcInp?: number;
+      };
+      const nav = performance.getEntriesByType('navigation')[0] as
+        | PerformanceNavigationTiming
+        | undefined;
+      const lcpMs =
+        w.__plwcLcp && w.__plwcLcp > 0
+          ? Math.round(w.__plwcLcp)
+          : nav
+            ? Math.round(nav.domContentLoadedEventEnd)
+            : 0;
+      const cls = typeof w.__plwcCls === 'number' ? Math.round(w.__plwcCls * 1000) / 1000 : 0;
+      const inpMs = typeof w.__plwcInp === 'number' ? Math.round(w.__plwcInp) : 0;
+      const ttfbMs = nav
+        ? Math.max(0, Math.round(nav.responseStart - (nav.requestStart || 0)))
+        : null;
+      return { lcpMs, cls, inpMs, ttfbMs };
     });
+
+    const lcpMs = vitals.lcpMs;
+    const coreWebVitals = evaluateCoreWebVitals({
+      url: finalUrl,
+      cls: vitals.cls,
+      inpMs: vitals.inpMs,
+      ttfbMs: vitals.ttfbMs,
+      thresholds: { clsThreshold, inpThresholdMs, ttfbThresholdMs },
+    });
+
+    // #26 Asset Compression & Caching Headers
+    const compressionCaching = evaluateCompressionAndCaching({
+      url: finalUrl,
+      documentHeaders: responseHeaders || {},
+      assets: observedAssets,
+    });
+
+    // #27 Live Indexability & Canonical Tags
+    const liveHeadMeta = await page.evaluate(() => {
+      const metaRobotsValues = Array.from(
+        document.querySelectorAll('meta[name="robots" i], meta[name="googlebot" i]')
+      ).map((el) => el.getAttribute('content') || '');
+      const canonicalHrefs = Array.from(
+        document.querySelectorAll('link[rel="canonical" i]')
+      ).map((el) => el.getAttribute('href') || '');
+      return { metaRobotsValues, canonicalHrefs };
+    });
+
+    let liveRobotsTxt: string | undefined;
+    try {
+      const rCtrl = new AbortController();
+      const rTimer = setTimeout(() => rCtrl.abort(), 4000);
+      const rRes = await fetch(new URL('/robots.txt', finalUrl).toString(), {
+        signal: rCtrl.signal,
+      });
+      clearTimeout(rTimer);
+      if (rRes.ok) liveRobotsTxt = await rRes.text();
+    } catch {
+      // Ignore unreachable robots.txt
+    }
+
+    const liveIndexabilityFindings = evaluateLiveIndexability({
+      url: finalUrl,
+      xRobotsTag: responseHeaders?.['x-robots-tag'],
+      metaRobotsValues: liveHeadMeta.metaRobotsValues,
+      canonicalHrefs: liveHeadMeta.canonicalHrefs,
+      robotsTxtContent: liveRobotsTxt,
+    });
+
+    // #28 Cookie Security Flags (from response headersArray or fetch fallback)
+    let setCookieHeaders: string[] = [];
+    if (response?.headersArray) {
+      const arr = await response.headersArray();
+      setCookieHeaders = arr
+        .filter((h) => h.name.toLowerCase() === 'set-cookie')
+        .map((h) => h.value);
+    } else if (responseHeaders?.['set-cookie']) {
+      setCookieHeaders = responseHeaders['set-cookie'].split(/\r?\n/).filter(Boolean);
+    }
+    if (setCookieHeaders.length === 0) {
+      setCookieHeaders = await fetchSetCookieHeaders(finalUrl, Math.min(timeoutMs, 6000));
+    }
+    const cookieSecurity = evaluateCookieSecurity({
+      url: finalUrl,
+      setCookieHeaders,
+    });
+
+    // #29 Live Mixed Content & Exposed Sensitive Files + #30 TLS/SSL & Redirect Sanity
+    const liveMixedContentFindings = evaluateMixedContentUrls(finalUrl, observedResourceUrls);
+    const [liveExposureFindings, tlsAndRedirects] = await Promise.all([
+      probeExposedSensitiveFiles(finalUrl, Math.min(timeoutMs, 6000)),
+      checkTlsAndRedirects(finalUrl, {
+        minDaysRemaining: tlsMinDaysRemaining,
+        timeoutMs: Math.min(timeoutMs, 8000),
+      }),
+    ]);
 
     const loadSpeed: CheckResult =
       lcpMs <= lcpThresholdMs
@@ -1096,6 +1308,7 @@ export async function runRuntimeChecks(
 
     return {
       playwrightAvailable: true,
+      probedLive: true,
       loadSpeed,
       colorContrast,
       mobileTest,
@@ -1103,8 +1316,15 @@ export async function runRuntimeChecks(
       multiPageCrawl,
       runtimeErrors,
       securityHeaders,
+      coreWebVitals,
+      compressionCaching,
+      cookieSecurity,
+      tlsAndRedirects,
       liveHttpsOverride,
       liveImgAltFindings,
+      liveIndexabilityFindings,
+      liveMixedContentFindings,
+      liveExposureFindings,
       crawledUrls,
       screenshots,
     };

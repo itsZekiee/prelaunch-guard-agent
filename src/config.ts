@@ -5,6 +5,10 @@ import { CheckResult, IgnoreCheckRule, PrelaunchConfig } from './types';
 export const DEFAULT_CONFIG: PrelaunchConfig = {
   maxImageSizeKb: 250,
   lcpThresholdMs: 2500,
+  clsThreshold: 0.1,
+  inpThresholdMs: 200,
+  ttfbThresholdMs: 800,
+  tlsMinDaysRemaining: 14,
   maxCrawlPages: 10,
   ignoreChecks: [],
   ignorePaths: [],
@@ -69,6 +73,14 @@ export function parseConfigObject(raw: unknown): PrelaunchConfig {
   return {
     maxImageSizeKb: validateNumber(obj.maxImageSizeKb, 'maxImageSizeKb', DEFAULT_CONFIG.maxImageSizeKb),
     lcpThresholdMs: validateNumber(obj.lcpThresholdMs, 'lcpThresholdMs', DEFAULT_CONFIG.lcpThresholdMs),
+    clsThreshold: validateNumber(obj.clsThreshold, 'clsThreshold', DEFAULT_CONFIG.clsThreshold),
+    inpThresholdMs: validateNumber(obj.inpThresholdMs, 'inpThresholdMs', DEFAULT_CONFIG.inpThresholdMs),
+    ttfbThresholdMs: validateNumber(obj.ttfbThresholdMs, 'ttfbThresholdMs', DEFAULT_CONFIG.ttfbThresholdMs),
+    tlsMinDaysRemaining: validateNumber(
+      obj.tlsMinDaysRemaining,
+      'tlsMinDaysRemaining',
+      DEFAULT_CONFIG.tlsMinDaysRemaining
+    ),
     maxCrawlPages: validateNumber(obj.maxCrawlPages, 'maxCrawlPages', DEFAULT_CONFIG.maxCrawlPages),
     ignoreChecks: validateIgnoreChecks(obj.ignoreChecks),
     ignorePaths: validateIgnorePaths(obj.ignorePaths),

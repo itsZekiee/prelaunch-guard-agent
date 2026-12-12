@@ -45,13 +45,30 @@ export interface IgnoreCheckRule {
 export interface PrelaunchConfig {
   maxImageSizeKb: number;
   lcpThresholdMs: number;
+  clsThreshold: number;
+  inpThresholdMs: number;
+  ttfbThresholdMs: number;
+  tlsMinDaysRemaining: number;
   maxCrawlPages: number;
   ignoreChecks: Array<string | number | IgnoreCheckRule>;
   ignorePaths: string[];
   runNpmAudit?: boolean;
 }
 
+export type CLICommand = 'audit' | 'install-skill' | 'agent';
+
+export type AgentTarget =
+  | 'all'
+  | 'claude'
+  | 'cursor'
+  | 'antigravity'
+  | 'gemini'
+  | 'codex'
+  | 'copilot'
+  | 'windsurf';
+
 export interface CLIOptions {
+  command?: CLICommand;
   dir: string;
   url?: string;
   json: boolean;
@@ -63,6 +80,10 @@ export interface CLIOptions {
   reportFormat?: 'terminal' | 'json' | 'html';
   outPath?: string;
   baselinePath?: string;
+  installAgent?: AgentTarget;
+  installGlobal?: boolean;
+  promptOnly?: boolean;
+  handoffAgent?: string;
 }
 
 export interface CapturedScreenshot {

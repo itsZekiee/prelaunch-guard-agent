@@ -3,7 +3,7 @@
 
 const { runCli } = require('../dist/index.js');
 
-runCli(process.argv.slice(2))
+runCli(process.argv.slice(2), 'audit')
   .then((exitCode) => {
     process.exit(exitCode);
   })

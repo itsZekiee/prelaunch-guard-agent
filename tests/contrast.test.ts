@@ -132,8 +132,8 @@ test('runAudit returns all 20 checks and flags missing items accurately on a fix
     });
 
     assert.equal(report.attribution, ATTRIBUTION_TEXT);
-    assert.equal(report.checks.length, 24);
-    assert.equal(report.summary.total, 24);
+    assert.equal(report.checks.length, 30);
+    assert.equal(report.summary.total, 30);
     assert.ok(report.score >= 0 && report.score <= 100);
 
     const byId = new Map(report.checks.map((c) => [c.id, c]));
