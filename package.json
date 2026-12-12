@@ -11,11 +11,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/itsZekiee/Pre-Launch-Web-Checker-CLI-and-Agent-Skill.git"
+    "url": "https://github.com/itsZekiee/prelaunch-guard-agent.git"
   },
-  "homepage": "https://github.com/itsZekiee/Pre-Launch-Web-Checker-CLI-and-Agent-Skill#readme",
+  "homepage": "https://github.com/itsZekiee/prelaunch-guard-agent#readme",
   "bugs": {
-    "url": "https://github.com/itsZekiee/Pre-Launch-Web-Checker-CLI-and-Agent-Skill/issues"
+    "url": "https://github.com/itsZekiee/prelaunch-guard-agent/issues"
   },
   "files": [
     "bin/",

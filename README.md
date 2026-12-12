@@ -27,7 +27,7 @@ Install once from npm (after publishing) or directly from GitHub so you can run 
 npm install -g prelaunch-guard
 
 # Or directly from GitHub (works immediately without npmjs.org)
-npm install -g github:itsZekiee/Pre-Launch-Web-Checker-CLI-and-Agent-Skill
+npm install -g github:itsZekiee/prelaunch-guard-agent
 ```
 
 Then open CMD inside any web project folder and run:
@@ -90,8 +90,8 @@ If you cloned the repository from GitHub (or want to contribute / customize the 
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/itsZekiee/Pre-Launch-Web-Checker-CLI-and-Agent-Skill.git
-cd Pre-Launch-Web-Checker-CLI-and-Agent-Skill
+git clone https://github.com/itsZekiee/prelaunch-guard-agent.git
+cd prelaunch-guard-agent
 
 # 2. Install dev dependencies, build, and link `prelaunch-guard` globally in CMD
 npm install
