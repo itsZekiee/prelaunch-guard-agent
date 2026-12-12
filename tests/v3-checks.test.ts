@@ -343,13 +343,22 @@ test('parseArgs handles install-skill and agent subcommands and buildAgentPrompt
     targetDir: os.homedir(),
     detectedAgents: ['claude', 'codex'],
     isHomeOrRoot: true,
+    selectedIndex: 0,
     useColor: false,
+    maxWidth: 112,
   });
-  assert.ok(menu.includes('[1] Run 30-Point Pre-Launch Audit'));
-  assert.ok(menu.includes('[3] Change Target Project Directory'));
-  assert.ok(menu.includes('[8] Hand Off to Terminal AI Agent (claude, codex)'));
-  assert.ok(menu.includes('[q] Quit'));
-  assert.ok(menu.includes('Home/system directory'));
+  assert.ok(menu.includes('Prelaunch Guard – Investigator Menu'));
+  assert.ok(menu.includes('▸    1. Quick Audit (Project Folder)'));
+  assert.ok(menu.includes('3. Change Target Project'));
+  assert.ok(menu.includes('6. AI Prompt & Agent Handoff'));
+  assert.ok(menu.includes('↑/↓ Move'));
+  assert.ok(menu.includes('Q Exit'));
+  assert.ok(menu.includes('home/system'));
+  // Every box row has identical visible width so in-place ANSI redraw never wraps
+  const menuRows = menu.split('\n');
+  assert.ok(menuRows[0].startsWith('╭') && menuRows[0].endsWith('╮'));
+  assert.ok(menuRows[menuRows.length - 1].startsWith('╰') && menuRows[menuRows.length - 1].endsWith('╯'));
+  assert.ok(menuRows.every((row) => row.length === menuRows[0].length));
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plwc-prompt-'));
   try {

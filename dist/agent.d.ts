@@ -1,4 +1,11 @@
 import { AuditReport, CheckResult, CLIOptions } from './types';
+export interface MenuItem {
+    id: 'audit' | 'live' | 'dir' | 'html' | 'fix' | 'handoff' | 'skill';
+    key: string;
+    label: string;
+    description: string;
+}
+export declare const MAIN_MENU_ITEMS: readonly MenuItem[];
 export declare const SUPPORTED_CLI_AGENTS: readonly ["claude", "gemini", "codex", "agy"];
 export declare function sortChecksBySeverity(checks: CheckResult[]): CheckResult[];
 /**
@@ -10,7 +17,8 @@ export declare function detectInstalledCliAgents(): string[];
  */
 export declare function resolveUserPath(rawInput: string, baseDir?: string): string;
 /**
- * Formats the immediate interactive main menu displayed right under the banner.
+ * Renders the rounded bordered interactive Investigator Menu (matching modern workbench TUIs).
+ * Every line is strictly clamped to `boxWidth` so in-place ANSI redraws never wrap.
  */
 export declare function formatMainMenu(params: {
     targetDir: string;
@@ -18,7 +26,9 @@ export declare function formatMainMenu(params: {
     detectedAgents: string[];
     isHomeOrRoot: boolean;
     lastScore?: number;
+    selectedIndex?: number;
     useColor?: boolean;
+    maxWidth?: number;
 }): string;
 /**
  * Generates a structured, severity-ordered prompt ready to hand off to any AI coding agent.

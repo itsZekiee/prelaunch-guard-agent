@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SUPPORTED_CLI_AGENTS = void 0;
+exports.SUPPORTED_CLI_AGENTS = exports.MAIN_MENU_ITEMS = void 0;
 exports.sortChecksBySeverity = sortChecksBySeverity;
 exports.detectInstalledCliAgents = detectInstalledCliAgents;
 exports.resolveUserPath = resolveUserPath;
@@ -26,18 +26,50 @@ const SEVERITY_ORDER = {
     high: 1,
     polish: 2,
 };
-const MENU_ANSI = {
-    reset: '\x1b[0m',
-    bold: '\x1b[1m',
-    dim: '\x1b[2m',
-    mint: '\x1b[38;2;159;238;166m',
-    emerald: '\x1b[38;2;88;201;107m',
-    yellow: '\x1b[33m',
-    red: '\x1b[31m',
-};
-function style(text, code, useColor) {
-    return useColor ? `${code}${text}${MENU_ANSI.reset}` : text;
-}
+exports.MAIN_MENU_ITEMS = [
+    {
+        id: 'audit',
+        key: '1',
+        label: 'Quick Audit (Project Folder)',
+        description: '30-point static audit & severity-first remediation walkthrough',
+    },
+    {
+        id: 'live',
+        key: '2',
+        label: 'Live URL & Crawl Audit',
+        description: 'Playwright runtime checks, Core Web Vitals, TLS & route crawl',
+    },
+    {
+        id: 'dir',
+        key: '3',
+        label: 'Change Target Project',
+        description: 'Pick or switch the target web project directory',
+    },
+    {
+        id: 'html',
+        key: '4',
+        label: 'Generate HTML Report',
+        description: 'Build shareable prelaunch-report.html with score & screenshots',
+    },
+    {
+        id: 'fix',
+        key: '5',
+        label: 'Safe Auto-Fix (--fix)',
+        description: 'Scaffold robots.txt, sitemap.xml, viewport & .gitignore safely',
+    },
+    {
+        id: 'handoff',
+        key: '6',
+        label: 'AI Prompt & Agent Handoff',
+        description: 'Print remediation prompt or launch claude / codex / gemini / agy',
+    },
+    {
+        id: 'skill',
+        key: '7',
+        label: 'Install AI Agent Skill',
+        description: 'Install SKILL.md globally or locally for your coding agents',
+    },
+];
 exports.SUPPORTED_CLI_AGENTS = ['claude', 'gemini', 'codex', 'agy'];
 function sortChecksBySeverity(checks) {
     return [...checks].sort((a, b) => {
@@ -82,47 +114,237 @@ function resolveUserPath(rawInput, baseDir = process.cwd()) {
     }
     return path_1.default.resolve(baseDir, cleaned);
 }
+function truncateText(text, maxLen) {
+    if (maxLen <= 1)
+        return text.slice(0, Math.max(0, maxLen));
+    if (text.length <= maxLen)
+        return text;
+    return `${text.slice(0, maxLen - 1)}…`;
+}
+function padRight(text, width) {
+    if (text.length >= width)
+        return text.slice(0, width);
+    return text + ' '.repeat(width - text.length);
+}
+function styleText(text, code, useColor) {
+    return useColor ? `${code}${text}${banner_1.THEME_ANSI.reset}` : text;
+}
 /**
- * Formats the immediate interactive main menu displayed right under the banner.
+ * Renders the rounded bordered interactive Investigator Menu (matching modern workbench TUIs).
+ * Every line is strictly clamped to `boxWidth` so in-place ANSI redraws never wrap.
  */
 function formatMainMenu(params) {
     const useColor = params.useColor ?? (0, banner_1.supportsColor)();
-    const key = (k) => style(`[${k}]`, MENU_ANSI.mint + MENU_ANSI.bold, useColor);
-    const label = (t) => style(t, MENU_ANSI.bold, useColor);
-    const dim = (t) => style(t, MENU_ANSI.dim, useColor);
-    const rule = style('─'.repeat(75), MENU_ANSI.emerald, useColor);
+    const trueColor = (0, banner_1.supportsTrueColor)();
+    const borderCol = trueColor ? banner_1.THEME_ANSI.emerald : banner_1.THEME_ANSI.green;
+    const titleCol = trueColor ? banner_1.THEME_ANSI.mintLight : banner_1.THEME_ANSI.brightGreen;
+    const pointerCol = trueColor ? banner_1.THEME_ANSI.mintMid : banner_1.THEME_ANSI.brightGreen;
+    const terminalCols = params.maxWidth ??
+        (typeof process.stdout.columns === 'number' && process.stdout.columns > 0
+            ? process.stdout.columns
+            : 112);
+    const boxWidth = Math.min(110, Math.max(76, terminalCols - 2));
+    const innerWidth = boxWidth - 2; // excludes left/right │ borders
+    const selectedIdx = Math.max(0, Math.min(exports.MAIN_MENU_ITEMS.length - 1, params.selectedIndex ?? 0));
+    const b = (s) => styleText(s, borderCol, useColor);
+    const boxRow = (visibleLen, renderedContent) => {
+        const pad = Math.max(0, innerWidth - visibleLen);
+        return `${b('│')}${renderedContent}${' '.repeat(pad)}${b('│')}`;
+    };
     const lines = [];
-    const dirWarning = params.isHomeOrRoot
-        ? `  ${style('⚠ Home/system directory — choose [3] to set a web project folder', MENU_ANSI.yellow, useColor)}`
-        : '';
-    lines.push(`${label('Target Directory:')} ${params.targetDir}${dirWarning}`);
+    // Top rounded border with embedded centered title
+    const headerTitle = ' Prelaunch Guard – Investigator Menu ';
+    const dashesTotal = Math.max(2, innerWidth - headerTitle.length);
+    const leftDashes = Math.floor(dashesTotal / 2);
+    const rightDashes = dashesTotal - leftDashes;
+    lines.push(`${b(`╭${'─'.repeat(leftDashes)}`)}${styleText(headerTitle, titleCol + banner_1.THEME_ANSI.bold, useColor)}${b(`${'─'.repeat(rightDashes)}╮`)}`);
+    // Top breathing row
+    lines.push(boxRow(0, ''));
+    // Two-column aligned menu items
+    const leftMargin = '  ';
+    const pointerColWidth = 5; // "▸    " or "     "
+    const labelColWidth = boxWidth >= 96 ? 33 : 28;
+    const gapWidth = 2;
+    const descMaxWidth = Math.max(16, innerWidth - leftMargin.length - pointerColWidth - labelColWidth - gapWidth - 2);
+    exports.MAIN_MENU_ITEMS.forEach((item, idx) => {
+        const isActive = idx === selectedIdx;
+        const pointerRaw = isActive ? '▸    ' : '     ';
+        const numPrefix = `${item.key}. `;
+        const labelText = truncateText(item.label, labelColWidth - numPrefix.length);
+        const labelCellRaw = padRight(`${numPrefix}${labelText}`, labelColWidth);
+        const descRaw = truncateText(item.description, descMaxWidth);
+        const visibleLen = leftMargin.length + pointerRaw.length + labelCellRaw.length + gapWidth + descRaw.length;
+        const renderedPointer = isActive
+            ? styleText(pointerRaw, pointerCol + banner_1.THEME_ANSI.bold, useColor)
+            : pointerRaw;
+        const renderedNum = isActive
+            ? styleText(numPrefix, pointerCol + banner_1.THEME_ANSI.bold, useColor)
+            : styleText(numPrefix, banner_1.THEME_ANSI.dim, useColor);
+        const labelPaddedRest = labelCellRaw.slice(numPrefix.length);
+        const renderedLabel = isActive
+            ? styleText(labelPaddedRest, banner_1.THEME_ANSI.white + banner_1.THEME_ANSI.bold, useColor)
+            : styleText(labelPaddedRest, banner_1.THEME_ANSI.white, useColor);
+        const renderedDesc = isActive
+            ? styleText(descRaw, banner_1.THEME_ANSI.white, useColor)
+            : styleText(descRaw, banner_1.THEME_ANSI.dim, useColor);
+        const content = `${leftMargin}${renderedPointer}${renderedNum}${renderedLabel}${' '.repeat(gapWidth)}${renderedDesc}`;
+        lines.push(boxRow(visibleLen, content));
+    });
+    // Blank separator row before status & key legend
+    lines.push(boxRow(0, ''));
+    // Status line (Target / URL / Score / Detected Agents)
+    const statusPieces = [];
+    const targetDisplay = params.isHomeOrRoot
+        ? `${params.targetDir} (home/system — pick #3)`
+        : params.targetDir;
+    statusPieces.push(`Target: ${targetDisplay}`);
     if (params.targetUrl) {
-        lines.push(`${label('Target Live URL: ')} ${params.targetUrl}`);
+        statusPieces.push(`URL: ${params.targetUrl}`);
     }
     if (params.lastScore !== undefined) {
-        lines.push(`${label('Last Audit Score:')} ${style(`${params.lastScore}/100`, MENU_ANSI.mint + MENU_ANSI.bold, useColor)}`);
+        statusPieces.push(`Score: ${params.lastScore}/100`);
     }
     if (params.detectedAgents.length > 0) {
-        lines.push(`${label('Detected Agents: ')} ${style(params.detectedAgents.join(', '), MENU_ANSI.mint, useColor)}`);
+        statusPieces.push(`Agents: ${params.detectedAgents.join(', ')}`);
     }
-    lines.push(rule);
-    lines.push(style('Select an action:', MENU_ANSI.mint + MENU_ANSI.bold, useColor));
-    lines.push(`  ${key('1')} Run 30-Point Pre-Launch Audit & Interactive Walkthrough`);
-    lines.push(`  ${key('2')} Run Live URL Audit (+ Optional Multi-Page Crawl)`);
-    lines.push(`  ${key('3')} Change Target Project Directory`);
-    lines.push(`  ${key('4')} Generate Shareable HTML Report ${dim('(prelaunch-report.html)')}`);
-    lines.push(`  ${key('5')} Safe Auto-Fix Boilerplate ${dim('(--fix: robots.txt, sitemap, viewport, .gitignore)')}`);
-    lines.push(`  ${key('6')} Print Copy-Paste AI Remediation Prompt`);
-    lines.push(`  ${key('7')} Install AI Agent Skill ${dim('(SKILL.md for Claude, Cursor, Gemini, Antigravity, ...)')}`);
-    if (params.detectedAgents.length > 0) {
-        lines.push(`  ${key('8')} Hand Off to Terminal AI Agent ${dim(`(${params.detectedAgents.join(', ')})`)}`);
-    }
-    else {
-        lines.push(`  ${key('8')} Hand Off to Terminal AI Agent ${dim('(none detected on PATH)')}`);
-    }
-    lines.push(`  ${key('q')} Quit`);
-    lines.push(rule);
+    const maxStatusLen = innerWidth - 4;
+    const statusRaw = truncateText(statusPieces.join('  ·  '), maxStatusLen);
+    const statusStyled = params.isHomeOrRoot
+        ? styleText(statusRaw, banner_1.THEME_ANSI.yellow, useColor)
+        : styleText(statusRaw, banner_1.THEME_ANSI.dim, useColor);
+    lines.push(boxRow(2 + statusRaw.length, `  ${statusStyled}`));
+    // Color-coded keyboard shortcut legend (↑/↓ Move · 1-7 Jump · Enter Select · Q Exit)
+    const legendSegments = [
+        { text: '↑/↓', color: pointerCol + banner_1.THEME_ANSI.bold },
+        { text: ' Move   ·   ', color: banner_1.THEME_ANSI.dim },
+        { text: `1-${exports.MAIN_MENU_ITEMS.length}`, color: pointerCol + banner_1.THEME_ANSI.bold },
+        { text: ' Jump   ·   ', color: banner_1.THEME_ANSI.dim },
+        { text: 'Enter', color: titleCol + banner_1.THEME_ANSI.bold },
+        { text: ' Select   ·   ', color: banner_1.THEME_ANSI.dim },
+        { text: 'Q', color: banner_1.THEME_ANSI.yellow + banner_1.THEME_ANSI.bold },
+        { text: ' Exit', color: banner_1.THEME_ANSI.dim },
+    ];
+    const legendVisible = legendSegments.map((s) => s.text).join('');
+    const legendRendered = legendSegments
+        .map((s) => (s.color ? styleText(s.text, s.color, useColor) : s.text))
+        .join('');
+    lines.push(boxRow(2 + legendVisible.length, `  ${legendRendered}`));
+    // Bottom rounded border
+    lines.push(b(`╰${'─'.repeat(innerWidth)}╯`));
     return lines.join('\n');
+}
+/**
+ * Prompts for a single line of text using a short-lived readline interface
+ * (so raw-mode keypress listeners and readline never conflict on Windows).
+ */
+function askLine(question) {
+    return new Promise((resolve) => {
+        const rl = readline_1.default.createInterface({
+            input: process.stdin,
+            output: process.stdout,
+        });
+        let done = false;
+        const finish = (value) => {
+            if (done)
+                return;
+            done = true;
+            rl.close();
+            resolve(value);
+        };
+        rl.once('close', () => finish(''));
+        rl.question(question, (ans) => finish(ans.trim()));
+    });
+}
+/**
+ * Interactive in-place arrow-key menu selector (↑/↓ move, 1-7 jump, Enter select, Q/Esc/Ctrl+C quit).
+ */
+async function selectMainMenuItem(params) {
+    let selectedIndex = params.initialIndex ?? 0;
+    const useColor = (0, banner_1.supportsColor)();
+    const render = () => formatMainMenu({
+        ...params,
+        selectedIndex,
+        useColor,
+    });
+    // Fallback for non-raw TTY environments
+    if (!process.stdin.isTTY || typeof process.stdin.setRawMode !== 'function') {
+        process.stdout.write(`${render()}\n`);
+        const raw = (await askLine('prelaunch-guard > ')).toLowerCase();
+        if (!raw || raw === 'q' || raw === 'quit' || raw === 'exit') {
+            return { action: 'quit', selectedIndex };
+        }
+        const found = exports.MAIN_MENU_ITEMS.find((item) => item.key === raw || item.id === raw);
+        if (found) {
+            const idx = exports.MAIN_MENU_ITEMS.indexOf(found);
+            return { action: found.id, selectedIndex: idx };
+        }
+        return { action: exports.MAIN_MENU_ITEMS[selectedIndex].id, selectedIndex };
+    }
+    return new Promise((resolve) => {
+        let rendered = render();
+        let lineCount = rendered.split('\n').length;
+        const writeMenu = (redraw) => {
+            rendered = render();
+            const lines = rendered.split('\n');
+            if (redraw) {
+                process.stdout.write(`\x1b[${lineCount}A\r`);
+                for (const line of lines) {
+                    process.stdout.write(`\x1b[2K${line}\n`);
+                }
+            }
+            else {
+                process.stdout.write(`${rendered}\n`);
+            }
+            lineCount = lines.length;
+        };
+        const cleanup = () => {
+            process.stdin.removeListener('keypress', onKeypress);
+            try {
+                process.stdin.setRawMode(false);
+            }
+            catch {
+                // ignore
+            }
+            process.stdin.pause();
+            process.stdout.write('\x1b[?25h'); // restore cursor
+        };
+        const onKeypress = (str, key) => {
+            const name = key?.name;
+            if ((key?.ctrl && name === 'c') || name === 'escape' || str === 'q' || str === 'Q') {
+                cleanup();
+                resolve({ action: 'quit', selectedIndex });
+                return;
+            }
+            if (name === 'up' || str === 'k' || str === 'K') {
+                selectedIndex = (selectedIndex - 1 + exports.MAIN_MENU_ITEMS.length) % exports.MAIN_MENU_ITEMS.length;
+                writeMenu(true);
+                return;
+            }
+            if (name === 'down' || str === 'j' || str === 'J') {
+                selectedIndex = (selectedIndex + 1) % exports.MAIN_MENU_ITEMS.length;
+                writeMenu(true);
+                return;
+            }
+            if (str && /^[1-9]$/.test(str)) {
+                const idx = Number(str) - 1;
+                if (idx >= 0 && idx < exports.MAIN_MENU_ITEMS.length) {
+                    selectedIndex = idx;
+                    writeMenu(true);
+                }
+                return;
+            }
+            if (name === 'return' || name === 'enter' || name === 'space') {
+                cleanup();
+                resolve({ action: exports.MAIN_MENU_ITEMS[selectedIndex].id, selectedIndex });
+            }
+        };
+        readline_1.default.emitKeypressEvents(process.stdin);
+        process.stdout.write('\x1b[?25l'); // hide cursor while navigating
+        writeMenu(false);
+        process.stdin.setRawMode(true);
+        process.stdin.resume();
+        process.stdin.on('keypress', onKeypress);
+    });
 }
 /**
  * Generates a structured, severity-ordered prompt ready to hand off to any AI coding agent.
@@ -249,7 +471,7 @@ async function runRemediationWalkthrough(params) {
             '[m] main menu',
             '[q] quit',
         ];
-        const choice = (await params.ask(`\nAction (${menuParts.join(' | ')}): `)).toLowerCase();
+        const choice = (await askLine(`\nAction (${menuParts.join(' | ')}): `)).toLowerCase();
         if (choice === 'q' || choice === 'quit' || choice === 'exit') {
             return { report, action: 'quit' };
         }
@@ -358,32 +580,12 @@ async function runAgentCommand(options, runAuditFn) {
         process.stdout.write('\nTip: Run `prelaunch-guard --prompt` to output a copy-paste AI agent prompt, or `prelaunch-guard install-skill` to install SKILL.md.\n');
         return 1;
     }
-    // Interactive TTY terminal mode: show choices immediately (never freeze scanning home dir)
-    const rl = readline_1.default.createInterface({
-        input: process.stdin,
-        output: process.stdout,
-    });
-    let rlClosed = false;
-    rl.on('close', () => {
-        rlClosed = true;
-    });
-    const ask = (q) => new Promise((resolve) => {
-        if (rlClosed) {
-            resolve('q');
-            return;
-        }
-        const onClose = () => resolve('q');
-        rl.once('close', onClose);
-        rl.question(q, (ans) => {
-            rl.removeListener('close', onClose);
-            resolve(ans.trim());
-        });
-    });
+    // Interactive TTY terminal mode: show arrow-key boxed menu immediately
     const activeOptions = { ...options };
     let lastReport = null;
-    let pendingHandoff = null;
+    let lastSelectedIndex = 0;
     const promptForProjectDir = async (promptLabel) => {
-        const raw = await ask(promptLabel);
+        const raw = await askLine(promptLabel);
         if (!raw)
             return false;
         const candidate = resolveUserPath(raw, activeOptions.dir);
@@ -401,14 +603,14 @@ async function runAgentCommand(options, runAuditFn) {
         if (!(0, utils_1.isSystemOrHomeDirectory)(activeOptions.dir))
             return true;
         process.stdout.write(`\n⚠ "${activeOptions.dir}" is your Home/system directory (scanning it can be very slow).\n`);
-        const raw = await ask('Enter your web project folder path (or leave blank to cancel): ');
+        const raw = await askLine('Enter your web project folder path (or press Enter to cancel): ');
         if (!raw) {
-            process.stdout.write('Cancelled. Use [3] to pick a project directory.\n');
+            process.stdout.write('Cancelled. Select "Change Target Project" to pick a project folder.\n\n');
             return false;
         }
         const candidate = resolveUserPath(raw, activeOptions.dir);
         if (!fs_1.default.existsSync(candidate) || !fs_1.default.statSync(candidate).isDirectory()) {
-            process.stdout.write(`✗ Directory not found: ${candidate}\n`);
+            process.stdout.write(`✗ Directory not found: ${candidate}\n\n`);
             return false;
         }
         activeOptions.dir = candidate;
@@ -425,188 +627,177 @@ async function runAgentCommand(options, runAuditFn) {
         lastReport = rep;
         return rep;
     };
-    try {
-        let shouldQuit = false;
-        // If the user explicitly passed --dir or --url to a real project, run right into the walkthrough
-        if ((activeOptions.dirExplicit || Boolean(activeOptions.url)) &&
-            !(0, utils_1.isSystemOrHomeDirectory)(activeOptions.dir)) {
+    // If the user explicitly passed --dir or --url to a real project, run right into the walkthrough
+    if ((activeOptions.dirExplicit || Boolean(activeOptions.url)) &&
+        !(0, utils_1.isSystemOrHomeDirectory)(activeOptions.dir)) {
+        const report = await executeAudit();
+        const outcome = await runRemediationWalkthrough({
+            initialReport: report,
+            activeOptions,
+            detectedAgents,
+            runAuditFn,
+        });
+        lastReport = outcome.report;
+        if (outcome.action === 'quit') {
+            process.stdout.write('\nExiting Prelaunch Guard — Investigator.\n');
+            return 0;
+        }
+        if (outcome.action === 'handoff' && outcome.handoffAgent) {
+            return launchCliAgentHandoff(outcome.handoffAgent, buildAgentPrompt(outcome.report), outcome.report.targetDir);
+        }
+    }
+    // Interactive Investigator Workbench Menu Loop
+    while (true) {
+        const selection = await selectMainMenuItem({
+            targetDir: activeOptions.dir,
+            targetUrl: activeOptions.url,
+            detectedAgents,
+            isHomeOrRoot: (0, utils_1.isSystemOrHomeDirectory)(activeOptions.dir),
+            lastScore: lastReport?.score,
+            initialIndex: lastSelectedIndex,
+        });
+        lastSelectedIndex = selection.selectedIndex;
+        if (selection.action === 'quit') {
+            process.stdout.write('\nExiting Prelaunch Guard — Investigator.\n');
+            return 0;
+        }
+        if (selection.action === 'audit') {
+            if (!(await ensureSafeTargetDir()))
+                continue;
             const report = await executeAudit();
             const outcome = await runRemediationWalkthrough({
                 initialReport: report,
                 activeOptions,
                 detectedAgents,
-                ask,
                 runAuditFn,
             });
             lastReport = outcome.report;
             if (outcome.action === 'quit') {
-                shouldQuit = true;
+                process.stdout.write('\nExiting Prelaunch Guard — Investigator.\n');
+                return 0;
             }
-            else if (outcome.action === 'handoff' && outcome.handoffAgent) {
-                pendingHandoff = { agent: outcome.handoffAgent, report: outcome.report };
+            if (outcome.action === 'handoff' && outcome.handoffAgent) {
+                return launchCliAgentHandoff(outcome.handoffAgent, buildAgentPrompt(outcome.report), outcome.report.targetDir);
+            }
+            process.stdout.write('\n');
+        }
+        else if (selection.action === 'live') {
+            if (!(await ensureSafeTargetDir()))
+                continue;
+            const urlInput = await askLine(`\nEnter live URL${activeOptions.url ? ` [${activeOptions.url}]` : ' (e.g. http://localhost:3000)'}: `);
+            const chosenUrl = urlInput || activeOptions.url;
+            if (!chosenUrl) {
+                process.stdout.write('No URL entered. Returning to menu.\n\n');
+                continue;
+            }
+            const crawlInput = await askLine('Max pages to crawl [10, or 0 for single page]: ');
+            const parsedCrawl = crawlInput === '' ? 10 : Number(crawlInput);
+            activeOptions.url = chosenUrl;
+            activeOptions.crawl = !Number.isNaN(parsedCrawl) && parsedCrawl > 0;
+            activeOptions.maxCrawlPages = activeOptions.crawl ? parsedCrawl : undefined;
+            const report = await executeAudit();
+            const outcome = await runRemediationWalkthrough({
+                initialReport: report,
+                activeOptions,
+                detectedAgents,
+                runAuditFn,
+            });
+            lastReport = outcome.report;
+            if (outcome.action === 'quit') {
+                process.stdout.write('\nExiting Prelaunch Guard — Investigator.\n');
+                return 0;
+            }
+            if (outcome.action === 'handoff' && outcome.handoffAgent) {
+                return launchCliAgentHandoff(outcome.handoffAgent, buildAgentPrompt(outcome.report), outcome.report.targetDir);
+            }
+            process.stdout.write('\n');
+        }
+        else if (selection.action === 'dir') {
+            await promptForProjectDir('\nEnter web project directory path: ');
+            process.stdout.write('\n');
+        }
+        else if (selection.action === 'html') {
+            if (!(await ensureSafeTargetDir()))
+                continue;
+            const defaultOut = path_1.default.join(activeOptions.dir, 'prelaunch-report.html');
+            const outInput = await askLine(`\nOutput HTML path [${defaultOut}]: `);
+            const outPath = outInput ? resolveUserPath(outInput, activeOptions.dir) : defaultOut;
+            const report = await executeAudit({ reportFormat: 'html', outPath });
+            fs_1.default.mkdirSync(path_1.default.dirname(outPath), { recursive: true });
+            fs_1.default.writeFileSync(outPath, (0, html_1.formatHtmlReport)(report), 'utf8');
+            process.stdout.write(`\n✓ HTML report generated (Score: ${report.score}/100): ${outPath}\n\n`);
+        }
+        else if (selection.action === 'fix') {
+            if (!(await ensureSafeTargetDir()))
+                continue;
+            const report = lastReport || (await executeAudit());
+            const ctx = (0, utils_1.createProjectContext)(report.targetDir);
+            const fixRes = (0, fixer_1.applySafeFixes)(ctx, report.checks);
+            if (fixRes.applied.length > 0) {
+                process.stdout.write('\nApplied safe non-design boilerplate fixes:\n');
+                for (const a of fixRes.applied) {
+                    process.stdout.write(`  ✓ ${a.file} — ${a.description}\n`);
+                }
+                await executeAudit();
+                process.stdout.write(`Updated Score: ${lastReport?.score}/100\n\n`);
+            }
+            else {
+                process.stdout.write('\nNo safe non-design boilerplate needed scaffolding.\n\n');
+            }
+            if (fixRes.skippedDesignItems.length > 0) {
+                process.stdout.write(`⚠ Design Safeguard: Skipped ${fixRes.skippedDesignItems.map((i) => `#${i.id} ${i.title}`).join(', ')}.\n\n`);
             }
         }
-        // Main Investigator interactive choice loop
-        while (!shouldQuit && !pendingHandoff) {
-            process.stdout.write(`\n${formatMainMenu({
-                targetDir: activeOptions.dir,
-                targetUrl: activeOptions.url,
-                detectedAgents,
-                isHomeOrRoot: (0, utils_1.isSystemOrHomeDirectory)(activeOptions.dir),
-                lastScore: lastReport?.score,
-            })}\n`);
-            const choice = (await ask('prelaunch-guard > ')).toLowerCase();
-            if (choice === 'q' || choice === 'quit' || choice === 'exit') {
-                break;
-            }
-            else if (choice === '1' || choice === 'audit' || choice === 'scan') {
-                if (!(await ensureSafeTargetDir()))
-                    continue;
-                const report = await executeAudit();
-                const outcome = await runRemediationWalkthrough({
-                    initialReport: report,
-                    activeOptions,
-                    detectedAgents,
-                    ask,
-                    runAuditFn,
-                });
-                lastReport = outcome.report;
-                if (outcome.action === 'quit')
-                    break;
-                if (outcome.action === 'handoff' && outcome.handoffAgent) {
-                    pendingHandoff = { agent: outcome.handoffAgent, report: outcome.report };
-                    break;
-                }
-            }
-            else if (choice === '2' || choice === 'url' || choice === 'live') {
-                if (!(await ensureSafeTargetDir()))
-                    continue;
-                const urlInput = await ask(`Enter live URL${activeOptions.url ? ` [${activeOptions.url}]` : ' (e.g. http://localhost:3000)'}: `);
-                const chosenUrl = urlInput || activeOptions.url;
-                if (!chosenUrl) {
-                    process.stdout.write('No URL entered. Returning to menu.\n');
-                    continue;
-                }
-                const crawlInput = await ask('Max pages to crawl [10, or 0 for single page]: ');
-                const parsedCrawl = crawlInput === '' ? 10 : Number(crawlInput);
-                activeOptions.url = chosenUrl;
-                activeOptions.crawl = !Number.isNaN(parsedCrawl) && parsedCrawl > 0;
-                activeOptions.maxCrawlPages = activeOptions.crawl ? parsedCrawl : undefined;
-                const report = await executeAudit();
-                const outcome = await runRemediationWalkthrough({
-                    initialReport: report,
-                    activeOptions,
-                    detectedAgents,
-                    ask,
-                    runAuditFn,
-                });
-                lastReport = outcome.report;
-                if (outcome.action === 'quit')
-                    break;
-                if (outcome.action === 'handoff' && outcome.handoffAgent) {
-                    pendingHandoff = { agent: outcome.handoffAgent, report: outcome.report };
-                    break;
-                }
-            }
-            else if (choice === '3' || choice === 'dir' || choice === 'cd' || choice === 'folder') {
-                await promptForProjectDir('Enter web project directory path: ');
-            }
-            else if (choice === '4' || choice === 'html' || choice === 'report') {
-                if (!(await ensureSafeTargetDir()))
-                    continue;
-                const defaultOut = path_1.default.join(activeOptions.dir, 'prelaunch-report.html');
-                const outInput = await ask(`Output HTML path [${defaultOut}]: `);
-                const outPath = outInput ? resolveUserPath(outInput, activeOptions.dir) : defaultOut;
-                const report = await executeAudit({ reportFormat: 'html', outPath });
-                fs_1.default.mkdirSync(path_1.default.dirname(outPath), { recursive: true });
-                fs_1.default.writeFileSync(outPath, (0, html_1.formatHtmlReport)(report), 'utf8');
-                process.stdout.write(`\n✓ HTML report generated (Score: ${report.score}/100): ${outPath}\n`);
-            }
-            else if (choice === '5' || choice === 'fix') {
-                if (!(await ensureSafeTargetDir()))
-                    continue;
-                const report = lastReport || (await executeAudit());
-                const ctx = (0, utils_1.createProjectContext)(report.targetDir);
-                const fixRes = (0, fixer_1.applySafeFixes)(ctx, report.checks);
-                if (fixRes.applied.length > 0) {
-                    process.stdout.write('\nApplied safe non-design boilerplate fixes:\n');
-                    for (const a of fixRes.applied) {
-                        process.stdout.write(`  ✓ ${a.file} — ${a.description}\n`);
-                    }
-                    await executeAudit();
-                    process.stdout.write(`Updated Score: ${lastReport?.score}/100\n`);
-                }
-                else {
-                    process.stdout.write('\nNo safe non-design boilerplate needed scaffolding.\n');
-                }
-                if (fixRes.skippedDesignItems.length > 0) {
-                    process.stdout.write(`⚠ Design Safeguard: Skipped ${fixRes.skippedDesignItems.map((i) => `#${i.id} ${i.title}`).join(', ')}.\n`);
-                }
-            }
-            else if (choice === '6' || choice === 'prompt') {
-                if (!(await ensureSafeTargetDir()))
-                    continue;
-                const report = lastReport || (await executeAudit());
+        else if (selection.action === 'handoff') {
+            if (!(await ensureSafeTargetDir()))
+                continue;
+            const report = lastReport || (await executeAudit());
+            if (detectedAgents.length === 0) {
                 process.stdout.write('\n══════════ COPY-PASTE AI AGENT PROMPT ══════════\n');
                 process.stdout.write(`${buildAgentPrompt(report)}\n`);
-                process.stdout.write('════════════════════════════════════════════════\n');
+                process.stdout.write('════════════════════════════════════════════════\n\n');
+                continue;
             }
-            else if (choice === '7' || choice === 'install' || choice === 'skill') {
-                const agentInput = (await ask('Target agent (all | antigravity | claude | cursor | gemini | codex | copilot | windsurf) [all]: ')).toLowerCase();
-                const chosenAgent = agentInput || 'all';
-                if (!(0, installer_1.isValidAgentTarget)(chosenAgent)) {
-                    process.stdout.write(`✗ Invalid agent "${chosenAgent}".\n`);
-                    continue;
-                }
-                const scopeInput = (await ask('Install scope (global | project) [global]: ')).toLowerCase();
-                const isGlobal = scopeInput !== 'project';
-                if (!isGlobal && !(await ensureSafeTargetDir()))
-                    continue;
-                const res = (0, installer_1.installAgentSkill)({
-                    targetDir: activeOptions.dir,
-                    agent: chosenAgent,
-                    global: isGlobal,
-                });
-                process.stdout.write(`\n✓ Installed Pre-Launch Guard AI Agent Skill (${res.scope} scope):\n`);
-                for (const item of res.installed) {
-                    process.stdout.write(`  ✓ [${item.agent}] ${item.destination} (${item.filesCopied.length} file(s))\n`);
-                }
-            }
-            else if (choice === '8' || choice === 'handoff' || choice === 'launch') {
-                if (detectedAgents.length === 0) {
-                    process.stdout.write('\nNo supported CLI agent (claude, gemini, codex, agy) detected on PATH. Use [6] to copy the AI prompt.\n');
-                    continue;
-                }
+            const mode = (await askLine(`\nAction: [p] print prompt | [l] launch CLI agent (${detectedAgents.join(', ')}) [p]: `)).toLowerCase();
+            if (mode === 'l' || mode === 'launch') {
                 let chosen = detectedAgents[0];
                 if (detectedAgents.length > 1) {
-                    const picked = (await ask(`Choose CLI agent (${detectedAgents.join(' | ')}) [${detectedAgents[0]}]: `)).toLowerCase();
+                    const picked = (await askLine(`Choose CLI agent (${detectedAgents.join(' | ')}) [${detectedAgents[0]}]: `)).toLowerCase();
                     if (picked) {
                         if (!detectedAgents.includes(picked)) {
-                            process.stdout.write(`✗ "${picked}" is not among detected agents.\n`);
+                            process.stdout.write(`✗ "${picked}" is not among detected agents.\n\n`);
                             continue;
                         }
                         chosen = picked;
                     }
                 }
-                if (!(await ensureSafeTargetDir()))
-                    continue;
-                const report = lastReport || (await executeAudit());
-                pendingHandoff = { agent: chosen, report };
-                break;
+                return launchCliAgentHandoff(chosen, buildAgentPrompt(report), report.targetDir);
             }
-            else if (choice === '') {
+            process.stdout.write('\n══════════ COPY-PASTE AI AGENT PROMPT ══════════\n');
+            process.stdout.write(`${buildAgentPrompt(report)}\n`);
+            process.stdout.write('════════════════════════════════════════════════\n\n');
+        }
+        else if (selection.action === 'skill') {
+            const agentInput = (await askLine('\nTarget agent (all | antigravity | claude | cursor | gemini | codex | copilot | windsurf) [all]: ')).toLowerCase();
+            const chosenAgent = agentInput || 'all';
+            if (!(0, installer_1.isValidAgentTarget)(chosenAgent)) {
+                process.stdout.write(`✗ Invalid agent "${chosenAgent}".\n\n`);
                 continue;
             }
-            else {
-                process.stdout.write('Unrecognized choice. Enter 1-8 or q to quit.\n');
+            const scopeInput = (await askLine('Install scope (global | project) [global]: ')).toLowerCase();
+            const isGlobal = scopeInput !== 'project';
+            if (!isGlobal && !(await ensureSafeTargetDir()))
+                continue;
+            const res = (0, installer_1.installAgentSkill)({
+                targetDir: activeOptions.dir,
+                agent: chosenAgent,
+                global: isGlobal,
+            });
+            process.stdout.write(`\n✓ Installed Pre-Launch Guard AI Agent Skill (${res.scope} scope):\n`);
+            for (const item of res.installed) {
+                process.stdout.write(`  ✓ [${item.agent}] ${item.destination} (${item.filesCopied.length} file(s))\n`);
             }
+            process.stdout.write('\n');
         }
     }
-    finally {
-        rl.close();
-    }
-    if (pendingHandoff) {
-        return launchCliAgentHandoff(pendingHandoff.agent, buildAgentPrompt(pendingHandoff.report), pendingHandoff.report.targetDir);
-    }
-    return 0;
 }
