@@ -1,6 +1,9 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { ProjectContext, ProjectFile } from './types';
+
+export const MAX_SCAN_FILES = 25000;
 
 export const IGNORED_DIRS = new Set([
   'node_modules',
@@ -22,7 +25,56 @@ export const IGNORED_DIRS = new Set([
   '__pycache__',
   '.venv',
   'venv',
+  // OS, user-profile, package-cache, and IDE folders
+  'AppData',
+  'Application Data',
+  'Local Settings',
+  'ProgramData',
+  '$RECYCLE.BIN',
+  'System Volume Information',
+  '.idea',
+  '.vscode',
+  '.gradle',
+  '.android',
+  '.npm',
+  '.pnpm-store',
+  '.yarn',
+  '.cargo',
+  '.rustup',
+  '.m2',
+  '.gemini',
+  '.claude',
+  '.cursor',
+  '.agents',
+  '.codex',
 ]);
+
+/**
+ * Returns true if the target directory is the user's home directory or a filesystem root
+ * (e.g., `C:\Users\hp`, `C:\`, `/`), where running an accidental recursive project scan is unsafe/slow.
+ */
+export function isSystemOrHomeDirectory(dirPath: string): boolean {
+  const resolved = path.resolve(dirPath);
+  const norm = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  const home = path.resolve(os.homedir());
+  const normHome = process.platform === 'win32' ? home.toLowerCase() : home;
+  const root = path.parse(resolved).root;
+  const normRoot = process.platform === 'win32' ? root.toLowerCase() : root;
+
+  if (norm === normHome || norm === normRoot) return true;
+  if (process.platform === 'win32') {
+    const winRoot = normRoot.replace(/\\$/, '');
+    if (
+      norm === `${winRoot}\\windows` ||
+      norm === `${winRoot}\\program files` ||
+      norm === `${winRoot}\\program files (x86)` ||
+      norm === `${winRoot}\\users`
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export const SOURCE_EXTENSIONS = new Set([
   '.html',
@@ -102,6 +154,7 @@ function walkDir(
   ignorePaths: string[],
   out: ProjectFile[]
 ): void {
+  if (out.length >= MAX_SCAN_FILES) return;
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(currentDir, { withFileTypes: true });
@@ -110,6 +163,9 @@ function walkDir(
   }
 
   for (const entry of entries) {
+    if (out.length >= MAX_SCAN_FILES) return;
+    if (entry.isSymbolicLink()) continue;
+
     const absPath = path.join(currentDir, entry.name);
     const relPath = normalizePath(path.relative(rootDir, absPath));
 

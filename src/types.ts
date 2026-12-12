@@ -70,6 +70,7 @@ export type AgentTarget =
 export interface CLIOptions {
   command?: CLICommand;
   dir: string;
+  dirExplicit?: boolean;
   url?: string;
   json: boolean;
   timeoutMs: number;

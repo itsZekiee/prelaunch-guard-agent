@@ -422,9 +422,11 @@ function parseArgs(argv, defaultCommand = 'audit') {
             if (!next)
                 throw new Error('Missing value for --dir');
             options.dir = path_1.default.resolve(next);
+            options.dirExplicit = true;
         }
         else if (arg.startsWith('--dir=')) {
             options.dir = path_1.default.resolve(arg.slice('--dir='.length));
+            options.dirExplicit = true;
         }
         else if (arg === '--url' || arg === '-u') {
             const next = argv[++i];
@@ -490,6 +492,7 @@ function parseArgs(argv, defaultCommand = 'audit') {
         }
         else if (!arg.startsWith('-')) {
             options.dir = path_1.default.resolve(arg);
+            options.dirExplicit = true;
         }
         else {
             throw new Error(`Unknown option: ${arg}`);

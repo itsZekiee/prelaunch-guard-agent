@@ -3,7 +3,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.IMAGE_EXTENSIONS = exports.MARKUP_EXTENSIONS = exports.SOURCE_EXTENSIONS = exports.IGNORED_DIRS = void 0;
+exports.IMAGE_EXTENSIONS = exports.MARKUP_EXTENSIONS = exports.SOURCE_EXTENSIONS = exports.IGNORED_DIRS = exports.MAX_SCAN_FILES = void 0;
+exports.isSystemOrHomeDirectory = isSystemOrHomeDirectory;
 exports.normalizePath = normalizePath;
 exports.matchesIgnorePattern = matchesIgnorePattern;
 exports.detectFrameworks = detectFrameworks;
@@ -14,7 +15,9 @@ exports.getSourceFiles = getSourceFiles;
 exports.getMarkupFiles = getMarkupFiles;
 exports.isPageLikeFile = isPageLikeFile;
 const fs_1 = __importDefault(require("fs"));
+const os_1 = __importDefault(require("os"));
 const path_1 = __importDefault(require("path"));
+exports.MAX_SCAN_FILES = 25000;
 exports.IGNORED_DIRS = new Set([
     'node_modules',
     '.git',
@@ -35,7 +38,53 @@ exports.IGNORED_DIRS = new Set([
     '__pycache__',
     '.venv',
     'venv',
+    // OS, user-profile, package-cache, and IDE folders
+    'AppData',
+    'Application Data',
+    'Local Settings',
+    'ProgramData',
+    '$RECYCLE.BIN',
+    'System Volume Information',
+    '.idea',
+    '.vscode',
+    '.gradle',
+    '.android',
+    '.npm',
+    '.pnpm-store',
+    '.yarn',
+    '.cargo',
+    '.rustup',
+    '.m2',
+    '.gemini',
+    '.claude',
+    '.cursor',
+    '.agents',
+    '.codex',
 ]);
+/**
+ * Returns true if the target directory is the user's home directory or a filesystem root
+ * (e.g., `C:\Users\hp`, `C:\`, `/`), where running an accidental recursive project scan is unsafe/slow.
+ */
+function isSystemOrHomeDirectory(dirPath) {
+    const resolved = path_1.default.resolve(dirPath);
+    const norm = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    const home = path_1.default.resolve(os_1.default.homedir());
+    const normHome = process.platform === 'win32' ? home.toLowerCase() : home;
+    const root = path_1.default.parse(resolved).root;
+    const normRoot = process.platform === 'win32' ? root.toLowerCase() : root;
+    if (norm === normHome || norm === normRoot)
+        return true;
+    if (process.platform === 'win32') {
+        const winRoot = normRoot.replace(/\\$/, '');
+        if (norm === `${winRoot}\\windows` ||
+            norm === `${winRoot}\\program files` ||
+            norm === `${winRoot}\\program files (x86)` ||
+            norm === `${winRoot}\\users`) {
+            return true;
+        }
+    }
+    return false;
+}
 exports.SOURCE_EXTENSIONS = new Set([
     '.html',
     '.htm',
@@ -103,6 +152,8 @@ function matchesIgnorePattern(relPath, patterns) {
     return false;
 }
 function walkDir(rootDir, currentDir, ignorePaths, out) {
+    if (out.length >= exports.MAX_SCAN_FILES)
+        return;
     let entries;
     try {
         entries = fs_1.default.readdirSync(currentDir, { withFileTypes: true });
@@ -111,6 +162,10 @@ function walkDir(rootDir, currentDir, ignorePaths, out) {
         return;
     }
     for (const entry of entries) {
+        if (out.length >= exports.MAX_SCAN_FILES)
+            return;
+        if (entry.isSymbolicLink())
+            continue;
         const absPath = path_1.default.join(currentDir, entry.name);
         const relPath = normalizePath(path_1.default.relative(rootDir, absPath));
         if (matchesIgnorePattern(relPath, ignorePaths))

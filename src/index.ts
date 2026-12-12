@@ -437,8 +437,10 @@ export function parseArgs(
       const next = argv[++i];
       if (!next) throw new Error('Missing value for --dir');
       options.dir = path.resolve(next);
+      options.dirExplicit = true;
     } else if (arg.startsWith('--dir=')) {
       options.dir = path.resolve(arg.slice('--dir='.length));
+      options.dirExplicit = true;
     } else if (arg === '--url' || arg === '-u') {
       const next = argv[++i];
       if (!next) throw new Error('Missing value for --url');
@@ -485,6 +487,7 @@ export function parseArgs(
       options.timeoutMs = next;
     } else if (!arg.startsWith('-')) {
       options.dir = path.resolve(arg);
+      options.dirExplicit = true;
     } else {
       throw new Error(`Unknown option: ${arg}`);
     }

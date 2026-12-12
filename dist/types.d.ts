@@ -45,6 +45,7 @@ export type AgentTarget = 'all' | 'claude' | 'cursor' | 'antigravity' | 'gemini'
 export interface CLIOptions {
     command?: CLICommand;
     dir: string;
+    dirExplicit?: boolean;
     url?: string;
     json: boolean;
     timeoutMs: number;

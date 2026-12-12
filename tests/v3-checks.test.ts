@@ -15,16 +15,18 @@ import {
   evaluateLiveIndexability,
   evaluateMixedContentUrls,
   evaluateTlsAndRedirects,
+  formatMainMenu,
   hasBlanketRobotsDisallow,
   installAgentSkill,
   parseArgs,
   parseSetCookieHeader,
   probeExposedSensitiveFiles,
+  resolveUserPath,
   runAudit,
   scanMixedContentAndExposureStatic,
   SENSITIVE_FILE_PROBES,
 } from '../src/index';
-import { createProjectContext } from '../src/utils';
+import { createProjectContext, isSystemOrHomeDirectory } from '../src/utils';
 
 test('Check #25 evaluateCoreWebVitals evaluates CLS, INP, and TTFB thresholds', () => {
   const pass = evaluateCoreWebVitals({
@@ -326,8 +328,28 @@ test('parseArgs handles install-skill and agent subcommands and buildAgentPrompt
 
   // plwc / pre-launch-web-checker binary defaults to audit, with smart routing for agent-only flags
   assert.equal(parseArgs(['--dir', '.'], 'audit').options.command, 'audit');
+  assert.equal(parseArgs(['--dir', '.'], 'audit').options.dirExplicit, true);
+  assert.equal(parseArgs([], 'agent').options.dirExplicit, undefined);
   assert.equal(parseArgs(['--prompt'], 'audit').options.command, 'agent');
   assert.equal(parseArgs(['--handoff', 'claude'], 'audit').options.command, 'agent');
+
+  // Home/system directory guard, path resolver, and interactive main menu formatting
+  assert.equal(isSystemOrHomeDirectory(os.homedir()), true);
+  assert.equal(isSystemOrHomeDirectory(path.parse(os.homedir()).root), true);
+  assert.equal(isSystemOrHomeDirectory(path.join(os.tmpdir(), 'my-web-project')), false);
+  assert.equal(resolveUserPath('"~/my-app"'), path.join(os.homedir(), 'my-app'));
+
+  const menu = formatMainMenu({
+    targetDir: os.homedir(),
+    detectedAgents: ['claude', 'codex'],
+    isHomeOrRoot: true,
+    useColor: false,
+  });
+  assert.ok(menu.includes('[1] Run 30-Point Pre-Launch Audit'));
+  assert.ok(menu.includes('[3] Change Target Project Directory'));
+  assert.ok(menu.includes('[8] Hand Off to Terminal AI Agent (claude, codex)'));
+  assert.ok(menu.includes('[q] Quit'));
+  assert.ok(menu.includes('Home/system directory'));
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plwc-prompt-'));
   try {
