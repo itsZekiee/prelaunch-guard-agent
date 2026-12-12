@@ -43,6 +43,7 @@ const installer_1 = require("./installer");
 const html_1 = require("./reporters/html");
 const json_1 = require("./reporters/json");
 const terminal_1 = require("./reporters/terminal");
+const repo_1 = require("./repo");
 const utils_1 = require("./utils");
 exports.TOOL_NAME = 'prelaunch-guard';
 exports.TOOL_VERSION = '3.0.0';
@@ -421,11 +422,42 @@ function parseArgs(argv, defaultCommand = 'audit') {
             const next = argv[++i];
             if (!next)
                 throw new Error('Missing value for --dir');
-            options.dir = path_1.default.resolve(next);
-            options.dirExplicit = true;
+            if ((0, repo_1.isGitRepoUrl)(next)) {
+                options.repoUrl = next;
+                options.dirExplicit = true;
+            }
+            else {
+                options.dir = path_1.default.resolve(next);
+                options.dirExplicit = true;
+            }
         }
         else if (arg.startsWith('--dir=')) {
-            options.dir = path_1.default.resolve(arg.slice('--dir='.length));
+            const next = arg.slice('--dir='.length);
+            if ((0, repo_1.isGitRepoUrl)(next)) {
+                options.repoUrl = next;
+                options.dirExplicit = true;
+            }
+            else {
+                options.dir = path_1.default.resolve(next);
+                options.dirExplicit = true;
+            }
+        }
+        else if (arg === '--repo' || arg === '-r') {
+            const next = argv[++i];
+            if (!next)
+                throw new Error('Missing value for --repo');
+            if (!(0, repo_1.isGitRepoUrl)(next)) {
+                throw new Error(`Invalid --repo URL: "${next}" (expected a GitHub/Git repository URL)`);
+            }
+            options.repoUrl = next;
+            options.dirExplicit = true;
+        }
+        else if (arg.startsWith('--repo=')) {
+            const next = arg.slice('--repo='.length);
+            if (!(0, repo_1.isGitRepoUrl)(next)) {
+                throw new Error(`Invalid --repo URL: "${next}" (expected a GitHub/Git repository URL)`);
+            }
+            options.repoUrl = next;
             options.dirExplicit = true;
         }
         else if (arg === '--url' || arg === '-u') {
@@ -491,8 +523,14 @@ function parseArgs(argv, defaultCommand = 'audit') {
             options.timeoutMs = next;
         }
         else if (!arg.startsWith('-')) {
-            options.dir = path_1.default.resolve(arg);
-            options.dirExplicit = true;
+            if ((0, repo_1.isGitRepoUrl)(arg)) {
+                options.repoUrl = arg;
+                options.dirExplicit = true;
+            }
+            else {
+                options.dir = path_1.default.resolve(arg);
+                options.dirExplicit = true;
+            }
         }
         else {
             throw new Error(`Unknown option: ${arg}`);
@@ -527,7 +565,8 @@ function printHelp() {
         '  install-skill            Install the bundled AI Agent Skill (SKILL.md) for Claude, Cursor, Gemini, Antigravity, etc.',
         '',
         'Audit Options:',
-        '  --dir, -d <path>         Target web project directory (default: current directory)',
+        '  --dir, -d <path|repo>    Target web project directory or GitHub repository URL (default: current directory)',
+        '  --repo, -r <url>         GitHub/Git repository URL to shallow-clone and audit (supports /tree/<branch>)',
         '  --url, -u <url>          Live URL for Playwright & HTTP runtime audits (e.g., http://localhost:3000)',
         '  --crawl [maxPages]       Crawl sitemap.xml / same-origin links (default: 10 pages)',
         '  --config, -c <path>      Path to .prelaunchrc.json config file',
@@ -550,9 +589,10 @@ function printHelp() {
         '',
         'Examples:',
         '  prelaunch-guard',
+        '  prelaunch-guard https://github.com/owner/my-web-app',
         '  prelaunch-guard --dir ./my-app --url http://localhost:3000 --crawl 10',
         '  prelaunch-guard --handoff claude',
-        '  prelaunch-guard audit --dir ./my-app --report html --out prelaunch-report.html',
+        '  prelaunch-guard audit --repo https://github.com/owner/my-web-app --report html',
         '  prelaunch-guard install-skill --agent all --global',
         '',
     ].join('\n'));
@@ -584,6 +624,15 @@ async function runCli(argv, defaultCommand = 'audit') {
         return 0;
     }
     try {
+        if (parsed.options.repoUrl) {
+            const spec = (0, repo_1.parseGitRepoSpec)(parsed.options.repoUrl);
+            const logStream = parsed.options.json || parsed.options.promptOnly ? process.stderr : process.stdout;
+            logStream.write(`Cloning ${spec.displayName}...\n`);
+            const cloned = (0, repo_1.cloneGitRepo)(spec);
+            parsed.options.dir = cloned.targetDir;
+            parsed.options.repoLabel = spec.displayName;
+            parsed.options.dirExplicit = true;
+        }
         if (parsed.options.command === 'install-skill') {
             const result = (0, installer_1.installAgentSkill)({
                 targetDir: parsed.options.dir,
@@ -631,6 +680,9 @@ async function runCli(argv, defaultCommand = 'audit') {
         process.stderr.write(`Audit failed: ${msg}\n`);
         return 1;
     }
+    finally {
+        (0, repo_1.cleanupClonedRepos)();
+    }
 }
 __exportStar(require("./types"), exports);
 __exportStar(require("./banner"), exports);
@@ -639,6 +691,7 @@ __exportStar(require("./baseline"), exports);
 __exportStar(require("./fixer"), exports);
 __exportStar(require("./installer"), exports);
 __exportStar(require("./agent"), exports);
+__exportStar(require("./repo"), exports);
 __exportStar(require("./checks/contrast"), exports);
 __exportStar(require("./checks/security"), exports);
 __exportStar(require("./checks/securityHeaders"), exports);

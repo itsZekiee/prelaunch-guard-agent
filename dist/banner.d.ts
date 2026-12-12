@@ -1,8 +1,8 @@
 export declare const ATTRIBUTION_TEXT = "developed by buildwithzeke & zypher studio - developer group";
 export declare const BANNER_TAGLINE = "Autonomous 30-Point Pre-Launch Diagnostics  \u00B7  Strict Severity-First & Design Safeguard";
 /**
- * Compact 12x30 Unicode block-shaded Investigator emblem (scaled directly from the 22x50 art)
- * designed to sit side-by-side beside the 12-row PRELAUNCH / GUARD typography.
+ * Razor-sharp 12x32 half-block pixel-art Investigator emblem (24x32 effective pixel resolution):
+ * fedora with hatband & wide brim, dark sunglasses, upturned trenchcoat collar, tie, and magnifying glass.
  */
 export declare const DETECTIVE_ART: readonly string[];
 export declare const THEME_ANSI: {

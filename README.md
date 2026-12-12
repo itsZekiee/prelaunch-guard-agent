@@ -36,11 +36,15 @@ Then open CMD inside any web project folder and run:
 # Launch the interactive CMD remediation agent (default)
 prelaunch-guard
 
-# Or point it to a specific directory / live URL
+# Or audit a GitHub repository directly by pasting its link!
+prelaunch-guard https://github.com/owner/my-web-app
+
+# Or point it to a specific local folder / live URL
 prelaunch-guard --dir ./path/to/your-website --url http://localhost:3000
 
 # Run a one-shot 30-point audit (no interactive prompt)
 prelaunch-guard audit --dir .
+prelaunch-guard audit --repo https://github.com/owner/my-web-app
 
 # Install the AI Agent Skill (SKILL.md) for Claude Code, Cursor, Gemini, Antigravity, Codex, Copilot, or Windsurf
 prelaunch-guard install-skill --agent all --global
@@ -204,7 +208,8 @@ prelaunch-guard --version
 
 | Flag | Alias | Description | Default |
 |------|-------|-------------|---------|
-| `--dir <path>` | `-d` | Target web project directory | Current directory |
+| `--dir <path\|repo>` | `-d` | Target web project directory or GitHub repo URL | Current directory |
+| `--repo <url>` | `-r` | GitHub/Git repository URL to shallow-clone and audit (supports `/tree/<branch>`) | |
 | `--url <url>` | `-u` | Live URL for Playwright & HTTP runtime audit | _(static only)_ |
 | `--crawl [maxPages]` | | Crawl `sitemap.xml` / same-origin links | `10` |
 | `--config <path>` | `-c` | Path to `.prelaunchrc.json` | Auto-discovered in `--dir` |

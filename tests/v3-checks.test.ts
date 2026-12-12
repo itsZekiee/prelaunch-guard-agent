@@ -18,7 +18,9 @@ import {
   formatMainMenu,
   hasBlanketRobotsDisallow,
   installAgentSkill,
+  isGitRepoUrl,
   parseArgs,
+  parseGitRepoSpec,
   parseSetCookieHeader,
   probeExposedSensitiveFiles,
   resolveUserPath,
@@ -345,11 +347,11 @@ test('parseArgs handles install-skill and agent subcommands and buildAgentPrompt
     isHomeOrRoot: true,
     selectedIndex: 0,
     useColor: false,
-    maxWidth: 112,
+    maxWidth: 114,
   });
   assert.ok(menu.includes('Prelaunch Guard – Investigator Menu'));
-  assert.ok(menu.includes('▸    1. Quick Audit (Project Folder)'));
-  assert.ok(menu.includes('3. Change Target Project'));
+  assert.ok(menu.includes('▸    1. Quick Audit (Folder / Repo)'));
+  assert.ok(menu.includes('3. Set Target (Folder / GitHub)'));
   assert.ok(menu.includes('6. AI Prompt & Agent Handoff'));
   assert.ok(menu.includes('↑/↓ Move'));
   assert.ok(menu.includes('Q Exit'));
@@ -359,6 +361,43 @@ test('parseArgs handles install-skill and agent subcommands and buildAgentPrompt
   assert.ok(menuRows[0].startsWith('╭') && menuRows[0].endsWith('╮'));
   assert.ok(menuRows[menuRows.length - 1].startsWith('╰') && menuRows[menuRows.length - 1].endsWith('╯'));
   assert.ok(menuRows.every((row) => row.length === menuRows[0].length));
+
+  // GitHub repository URL detection, parsing, and CLI arg routing
+  assert.equal(isGitRepoUrl('https://github.com/itsZekiee/prelaunch-guard-agent'), true);
+  assert.equal(isGitRepoUrl('github.com/owner/repo'), true);
+  assert.equal(isGitRepoUrl('github:owner/repo#main'), true);
+  assert.equal(isGitRepoUrl('git@github.com:owner/repo.git'), true);
+  assert.equal(isGitRepoUrl('./my-local-app'), false);
+  assert.equal(isGitRepoUrl('C:\\Users\\hp\\Documents\\app'), false);
+
+  const parsedTree = parseGitRepoSpec('https://github.com/vercel/next.js/tree/canary/examples/hello-world');
+  assert.equal(parsedTree.cloneUrl, 'https://github.com/vercel/next.js.git');
+  assert.equal(parsedTree.branch, 'canary');
+  assert.equal(parsedTree.subdir, 'examples/hello-world');
+  assert.equal(parsedTree.displayName, 'github.com/vercel/next.js@canary/examples/hello-world');
+
+  assert.equal(
+    parseArgs(['https://github.com/owner/repo'], 'agent').options.repoUrl,
+    'https://github.com/owner/repo'
+  );
+  assert.equal(
+    parseArgs(['audit', '--repo', 'https://github.com/owner/repo'], 'agent').options.repoUrl,
+    'https://github.com/owner/repo'
+  );
+  assert.equal(
+    parseArgs(['--dir', 'https://github.com/owner/repo'], 'agent').options.repoUrl,
+    'https://github.com/owner/repo'
+  );
+
+  const repoMenu = formatMainMenu({
+    targetDir: '/tmp/fake',
+    repoLabel: 'github.com/owner/repo',
+    detectedAgents: [],
+    isHomeOrRoot: false,
+    useColor: false,
+    maxWidth: 114,
+  });
+  assert.ok(repoMenu.includes('Target: github.com/owner/repo (GitHub clone)'));
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plwc-prompt-'));
   try {

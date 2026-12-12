@@ -20,6 +20,7 @@ const fixer_1 = require("./fixer");
 const installer_1 = require("./installer");
 const html_1 = require("./reporters/html");
 const terminal_1 = require("./reporters/terminal");
+const repo_1 = require("./repo");
 const utils_1 = require("./utils");
 const SEVERITY_ORDER = {
     blocker: 0,
@@ -30,8 +31,8 @@ exports.MAIN_MENU_ITEMS = [
     {
         id: 'audit',
         key: '1',
-        label: 'Quick Audit (Project Folder)',
-        description: '30-point static audit & severity-first remediation walkthrough',
+        label: 'Quick Audit (Folder / Repo)',
+        description: '30-point audit on a local project or pasted GitHub repository link',
     },
     {
         id: 'live',
@@ -42,8 +43,8 @@ exports.MAIN_MENU_ITEMS = [
     {
         id: 'dir',
         key: '3',
-        label: 'Change Target Project',
-        description: 'Pick or switch the target web project directory',
+        label: 'Set Target (Folder / GitHub)',
+        description: 'Enter a local project folder path or paste a GitHub repo link',
     },
     {
         id: 'html',
@@ -142,8 +143,8 @@ function formatMainMenu(params) {
     const terminalCols = params.maxWidth ??
         (typeof process.stdout.columns === 'number' && process.stdout.columns > 0
             ? process.stdout.columns
-            : 112);
-    const boxWidth = Math.min(110, Math.max(76, terminalCols - 2));
+            : 114);
+    const boxWidth = Math.min(112, Math.max(76, terminalCols - 2));
     const innerWidth = boxWidth - 2; // excludes left/right │ borders
     const selectedIdx = Math.max(0, Math.min(exports.MAIN_MENU_ITEMS.length - 1, params.selectedIndex ?? 0));
     const b = (s) => styleText(s, borderCol, useColor);
@@ -194,9 +195,11 @@ function formatMainMenu(params) {
     lines.push(boxRow(0, ''));
     // Status line (Target / URL / Score / Detected Agents)
     const statusPieces = [];
-    const targetDisplay = params.isHomeOrRoot
-        ? `${params.targetDir} (home/system — pick #3)`
-        : params.targetDir;
+    const targetDisplay = params.repoLabel
+        ? `${params.repoLabel} (GitHub clone)`
+        : params.isHomeOrRoot
+            ? `${params.targetDir} (home/system — pick #3)`
+            : params.targetDir;
     statusPieces.push(`Target: ${targetDisplay}`);
     if (params.targetUrl) {
         statusPieces.push(`URL: ${params.targetUrl}`);
@@ -584,45 +587,61 @@ async function runAgentCommand(options, runAuditFn) {
     const activeOptions = { ...options };
     let lastReport = null;
     let lastSelectedIndex = 0;
-    const promptForProjectDir = async (promptLabel) => {
-        const raw = await askLine(promptLabel);
+    const applyTargetInput = (raw) => {
         if (!raw)
             return false;
+        if ((0, repo_1.isGitRepoUrl)(raw)) {
+            try {
+                const spec = (0, repo_1.parseGitRepoSpec)(raw);
+                process.stdout.write(`Cloning ${spec.displayName} (shallow clone)...\n`);
+                const cloned = (0, repo_1.cloneGitRepo)(spec);
+                activeOptions.dir = cloned.targetDir;
+                activeOptions.repoUrl = spec.cloneUrl;
+                activeOptions.repoLabel = spec.displayName;
+                activeOptions.dirExplicit = true;
+                lastReport = null;
+                process.stdout.write(`✓ Ready to audit GitHub repo: ${spec.displayName}\n`);
+                return true;
+            }
+            catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                process.stdout.write(`✗ ${msg}\n`);
+                return false;
+            }
+        }
         const candidate = resolveUserPath(raw, activeOptions.dir);
         if (!fs_1.default.existsSync(candidate) || !fs_1.default.statSync(candidate).isDirectory()) {
-            process.stdout.write(`✗ Directory not found: ${candidate}\n`);
+            process.stdout.write(`✗ Directory not found (and not a valid GitHub repo URL): ${candidate}\n`);
             return false;
         }
         activeOptions.dir = candidate;
+        activeOptions.repoUrl = undefined;
+        activeOptions.repoLabel = undefined;
         activeOptions.dirExplicit = true;
         lastReport = null;
         process.stdout.write(`✓ Target directory set to: ${activeOptions.dir}\n`);
         return true;
+    };
+    const promptForProjectDir = async (promptLabel) => {
+        const raw = await askLine(promptLabel);
+        return applyTargetInput(raw);
     };
     const ensureSafeTargetDir = async () => {
         if (!(0, utils_1.isSystemOrHomeDirectory)(activeOptions.dir))
             return true;
         process.stdout.write(`\n⚠ "${activeOptions.dir}" is your Home/system directory (scanning it can be very slow).\n`);
-        const raw = await askLine('Enter your web project folder path (or press Enter to cancel): ');
+        const raw = await askLine('Enter project folder path OR GitHub repo URL (or press Enter to cancel): ');
         if (!raw) {
-            process.stdout.write('Cancelled. Select "Change Target Project" to pick a project folder.\n\n');
+            process.stdout.write('Cancelled. Select "Set Target (Folder / GitHub)" to choose a project.\n\n');
             return false;
         }
-        const candidate = resolveUserPath(raw, activeOptions.dir);
-        if (!fs_1.default.existsSync(candidate) || !fs_1.default.statSync(candidate).isDirectory()) {
-            process.stdout.write(`✗ Directory not found: ${candidate}\n\n`);
-            return false;
-        }
-        activeOptions.dir = candidate;
-        activeOptions.dirExplicit = true;
-        lastReport = null;
-        process.stdout.write(`✓ Target directory set to: ${activeOptions.dir}\n`);
-        return true;
+        return applyTargetInput(raw);
     };
     const executeAudit = async (overrides) => {
         const runOpts = { ...activeOptions, ...overrides };
+        const targetDisplay = runOpts.repoLabel || runOpts.dir;
         const urlNote = runOpts.url ? ` + ${runOpts.url}` : '';
-        process.stdout.write(`\nScanning ${runOpts.dir}${urlNote}...\n`);
+        process.stdout.write(`\nScanning ${targetDisplay}${urlNote}...\n`);
         const rep = await runAuditFn(runOpts);
         lastReport = rep;
         return rep;
@@ -650,9 +669,10 @@ async function runAgentCommand(options, runAuditFn) {
     while (true) {
         const selection = await selectMainMenuItem({
             targetDir: activeOptions.dir,
+            repoLabel: activeOptions.repoLabel,
             targetUrl: activeOptions.url,
             detectedAgents,
-            isHomeOrRoot: (0, utils_1.isSystemOrHomeDirectory)(activeOptions.dir),
+            isHomeOrRoot: !activeOptions.repoLabel && (0, utils_1.isSystemOrHomeDirectory)(activeOptions.dir),
             lastScore: lastReport?.score,
             initialIndex: lastSelectedIndex,
         });
@@ -713,15 +733,16 @@ async function runAgentCommand(options, runAuditFn) {
             process.stdout.write('\n');
         }
         else if (selection.action === 'dir') {
-            await promptForProjectDir('\nEnter web project directory path: ');
+            await promptForProjectDir('\nEnter local folder path OR GitHub repo URL (e.g. https://github.com/owner/repo): ');
             process.stdout.write('\n');
         }
         else if (selection.action === 'html') {
             if (!(await ensureSafeTargetDir()))
                 continue;
-            const defaultOut = path_1.default.join(activeOptions.dir, 'prelaunch-report.html');
+            const defaultOutDir = activeOptions.repoLabel ? process.cwd() : activeOptions.dir;
+            const defaultOut = path_1.default.join(defaultOutDir, 'prelaunch-report.html');
             const outInput = await askLine(`\nOutput HTML path [${defaultOut}]: `);
-            const outPath = outInput ? resolveUserPath(outInput, activeOptions.dir) : defaultOut;
+            const outPath = outInput ? resolveUserPath(outInput, defaultOutDir) : defaultOut;
             const report = await executeAudit({ reportFormat: 'html', outPath });
             fs_1.default.mkdirSync(path_1.default.dirname(outPath), { recursive: true });
             fs_1.default.writeFileSync(outPath, (0, html_1.formatHtmlReport)(report), 'utf8');
@@ -730,6 +751,11 @@ async function runAgentCommand(options, runAuditFn) {
         else if (selection.action === 'fix') {
             if (!(await ensureSafeTargetDir()))
                 continue;
+            if (activeOptions.repoLabel) {
+                process.stdout.write(`\n⚠ "${activeOptions.repoLabel}" is a temporary GitHub clone — auto-fix edits are discarded on exit.\n` +
+                    `  Clone the repo locally and target that folder with #3 to persist --fix changes.\n\n`);
+                continue;
+            }
             const report = lastReport || (await executeAudit());
             const ctx = (0, utils_1.createProjectContext)(report.targetDir);
             const fixRes = (0, fixer_1.applySafeFixes)(ctx, report.checks);

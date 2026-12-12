@@ -46,6 +46,8 @@ export interface CLIOptions {
     command?: CLICommand;
     dir: string;
     dirExplicit?: boolean;
+    repoUrl?: string;
+    repoLabel?: string;
     url?: string;
     json: boolean;
     timeoutMs: number;

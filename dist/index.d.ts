@@ -20,6 +20,7 @@ export * from './baseline';
 export * from './fixer';
 export * from './installer';
 export * from './agent';
+export * from './repo';
 export * from './checks/contrast';
 export * from './checks/security';
 export * from './checks/securityHeaders';

@@ -22,6 +22,7 @@ export declare function resolveUserPath(rawInput: string, baseDir?: string): str
  */
 export declare function formatMainMenu(params: {
     targetDir: string;
+    repoLabel?: string;
     targetUrl?: string;
     detectedAgents: string[];
     isHomeOrRoot: boolean;
