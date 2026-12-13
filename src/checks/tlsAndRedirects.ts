@@ -234,6 +234,59 @@ export function evaluateTlsAndRedirects(input: TlsRedirectEvalInput): CheckResul
   };
 }
 
+const TLS_CERT_ERROR_CODES = new Set([
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_CRL',
+  'UNABLE_TO_DECRYPT_CERT_SIGNATURE',
+  'UNABLE_TO_DECRYPT_CRL_SIGNATURE',
+  'UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY',
+  'CERT_SIGNATURE_FAILURE',
+  'CRL_SIGNATURE_FAILURE',
+  'CERT_NOT_YET_VALID',
+  'CERT_HAS_EXPIRED',
+  'CRL_NOT_YET_VALID',
+  'CRL_HAS_EXPIRED',
+  'ERROR_IN_CERT_NOT_BEFORE_FIELD',
+  'ERROR_IN_CERT_NOT_AFTER_FIELD',
+  'ERROR_IN_CRL_LAST_UPDATE_FIELD',
+  'ERROR_IN_CRL_NEXT_UPDATE_FIELD',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'CERT_CHAIN_TOO_LONG',
+  'CERT_REVOKED',
+  'INVALID_CA',
+  'PATH_LENGTH_EXCEEDED',
+  'INVALID_PURPOSE',
+  'CERT_UNTRUSTED',
+  'CERT_REJECTED',
+  'HOSTNAME_MISMATCH',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'ERR_TLS_CERT_ALTNAME_FORMAT',
+  'ERR_SSL_UNSUPPORTED_PROTOCOL',
+]);
+
+function isTlsVerificationError(
+  err: NodeJS.ErrnoException | null | undefined,
+  authorizationError?: Error | string
+): boolean {
+  if (authorizationError) return true;
+  const code = err?.code || '';
+  if (TLS_CERT_ERROR_CODES.has(code)) return true;
+  if (
+    /^(ERR_TLS_CERT_|CERT_|SELF_SIGNED_CERT|DEPTH_ZERO_SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER)/i.test(
+      code
+    )
+  ) {
+    return true;
+  }
+  if (/unsupported protocol/i.test(err?.message || '')) {
+    return true;
+  }
+  return false;
+}
+
 function inspectTlsCertificate(hostname: string, port: number, timeoutMs: number): Promise<TlsCertificateSnapshot | null> {
   return new Promise((resolve) => {
     let settled = false;
@@ -250,7 +303,7 @@ function inspectTlsCertificate(hostname: string, port: number, timeoutMs: number
           host: hostname,
           port,
           servername: hostname,
-          rejectUnauthorized: false,
+          rejectUnauthorized: true,
           timeout: timeoutMs,
         },
         () => {
@@ -282,7 +335,29 @@ function inspectTlsCertificate(hostname: string, port: number, timeoutMs: number
         socket.destroy();
         finish(null);
       });
-      socket.on('error', () => {
+      socket.on('error', (err: NodeJS.ErrnoException) => {
+        const authErr = socket.authorizationError;
+        if (isTlsVerificationError(err, authErr)) {
+          let peer: tls.PeerCertificate | undefined;
+          let protocol: string | null = null;
+          try {
+            peer = socket.getPeerCertificate();
+            protocol = socket.getProtocol();
+          } catch {
+            // Peer certificate metadata may be unavailable after handshake rejection
+          }
+          socket.destroy();
+          finish({
+            authorized: false,
+            authorizationError: authErr ? String(authErr) : err.code || err.message || 'TLS certificate verification failed',
+            protocol,
+            validTo: peer?.valid_to,
+            validFrom: peer?.valid_from,
+            subjectCN: typeof peer?.subject?.CN === 'string' ? peer.subject.CN : undefined,
+            issuerO: typeof peer?.issuer?.O === 'string' ? peer.issuer.O : undefined,
+          });
+          return;
+        }
         socket.destroy();
         finish(null);
       });

@@ -76,7 +76,7 @@ function scanContentForSecrets(relPath, content) {
         pattern.regex.lastIndex = 0;
         let match;
         while ((match = pattern.regex.exec(content)) !== null) {
-            // Skip obvious placeholder strings like AKIAIOSFODNN7EXAMPLE
+            // Skip obvious placeholder/example credentials (e.g., strings containing EXAMPLE, PLACEHOLDER, YOUR_, DUMMY, or TEST_KEY)
             if (/EXAMPLE|PLACEHOLDER|YOUR_|DUMMY|TEST_KEY/i.test(match[0]))
                 continue;
             findings.push({

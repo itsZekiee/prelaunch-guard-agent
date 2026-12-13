@@ -27,7 +27,7 @@ Install once from npm (after publishing) or directly from GitHub so you can run 
 npm install -g prelaunch-guard
 
 # Or directly from GitHub (works immediately without npmjs.org or git)
-npm install -g https://github.com/itsZekiee/prelaunch-guard-agent/archive/refs/heads/master.tar.gz
+npm install -g https://github.com/itsZekiee/prelaunch-guard-agent/archive/refs/heads/main.tar.gz
 ```
 
 Then open CMD inside any web project folder and run:
