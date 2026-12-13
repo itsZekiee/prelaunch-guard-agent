@@ -202,7 +202,7 @@ function inspectTlsCertificate(hostname, port, timeoutMs) {
                 host: hostname,
                 port,
                 servername: hostname,
-                rejectUnauthorized: false,
+                rejectUnauthorized: true,
                 timeout: timeoutMs,
             }, () => {
                 try {
